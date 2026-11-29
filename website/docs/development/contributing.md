@@ -111,6 +111,12 @@ After modifying Kotlin files, rebuild the example app:
 yarn example android
 ```
 
+`android/build.gradle` adds no Android Gradle plugin or Kotlin Gradle plugin; `example/android` provides both, and the library selects KSP from them (see [Compatibility](../getting-started/installation.md#compatibility)). `example/android/gradle.properties` sets `BackgroundLocation_exportRoomSchemas=true`, so KSP writes the Room schemas into `android/schemas`; commit any schema file a change produces. After changing `android/build.gradle`, also build the library with the other supported toolchains (`ci/android-compat`, see [CI/CD](./ci-cd.md#android-compatibility-job)):
+
+```sh
+GRADLE=/path/to/gradle-9.4.1/bin/gradle ./scripts/run-android-compat.sh rn088-builtin-on
+```
+
 ---
 
 ## Working on the Expo Config Plugin

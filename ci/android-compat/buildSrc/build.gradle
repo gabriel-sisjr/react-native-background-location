@@ -1,0 +1,23 @@
+// Compiles the stand-in for React Native's `com.facebook.react` plugin.
+//
+// Keep this build free of AGP, KGP and KSP dependencies: buildSrc classes sit in
+// a parent of the root buildscript classloader and load parent-first, so a
+// plugin jar added here would replace the versions each case puts on the root
+// classpath (the versions the library's buildscript probes).
+plugins {
+  id 'java-gradle-plugin'
+}
+
+java {
+  sourceCompatibility = JavaVersion.VERSION_17
+  targetCompatibility = JavaVersion.VERSION_17
+}
+
+gradlePlugin {
+  plugins {
+    reactNativeStub {
+      id = 'com.facebook.react'
+      implementationClass = 'com.backgroundlocation.compat.ReactNativePluginStub'
+    }
+  }
+}

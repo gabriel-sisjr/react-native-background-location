@@ -68,7 +68,8 @@ abstract class LocationDatabase : RoomDatabase() {
     ): RoomDatabase.Builder<LocationDatabase> =
       builder
         .addMigrations(MIGRATION_1_2)
-        .fallbackToDestructiveMigration()
+        // dropAllTables = false: drop only the Room entity tables (Room 2.6 no-arg behaviour)
+        .fallbackToDestructiveMigration(dropAllTables = false)
 
     private fun buildDatabase(context: Context): LocationDatabase {
       return applyMigrationPolicy(

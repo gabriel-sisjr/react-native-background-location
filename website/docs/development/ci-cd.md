@@ -59,6 +59,7 @@ Beta releases: Manual trigger via GitHub Actions UI
 | `lint` | ESLint, `tsc` for the library and `tsc` for the Expo plugin sources and tests (`yarn typecheck:plugin:tests`) |
 | `test` | Jest unit tests with coverage (the `lib` and `plugin` projects); fails if the plugin test project is not collected |
 | `android-unit-tests` (shown as `android unit tests`) | Kotlin unit tests of the library module (`yarn test:android`, JDK 17, 30-minute timeout), then assertions on the JUnit results, the library manifest and the Room schema export (see [Android Unit Tests Job](#android-unit-tests-job)) |
+| `android-compat` (shown as `android compat (<case>)`) | Builds the library's `android/` module in a minimal consumer root for four toolchains and asserts the KSP version it selects (see [Android Compatibility Job](#android-compatibility-job)) |
 | `build-library` | `yarn prepare` (Expo config plugin, then library), then packs the npm tarball once, checks its contents (no `android/src/test/`, `android/src/androidTest/` or `ios-tests/`) and uploads it as the `npm-tarball` artifact |
 | `build-android` | Native Android compilation of the example app |
 | `build-ios` | `yarn test:ios`, then native iOS compilation of the example app (macOS runner) with motion activity compiled out, asserted after `pod install` and on the built binary (see [Motion Activity Compile Checks](#motion-activity-compile-checks)) |
@@ -80,14 +81,42 @@ The `android-unit-tests` job runs on Ubuntu with JDK 17 and a 30-minute timeout.
 1. Asserts that the library manifest declares no `ACTIVITY_RECOGNITION`: apps opt in through their own manifest or the Expo plugin prop.
 2. Runs `yarn test:android`, the same command as on a local machine.
 3. Runs `scripts/assert-junit-results.sh` on `android/build/test-results/testDebugUnitTest`. Gradle 8 exits 0 when no test runs, so the JUnit XML is the evidence: the step fails on 0 tests, on any failure or error, and when a required class is missing (`MotionGateTest`, `MotionClassifierTest`, `MotionOptionsTest`, `MotionPermissionsTest`, `MotionPendingIntentsTest`, `MotionSessionTest`, `LocationDatabaseMigrationTest`, `AlarmMotionTimersTest`, `MotionActivityReceiverTest`, `MotionPendingIntentsRoundTripTest`, `LocationStorageTest`).
-4. Asserts that the Room schema export is committed. KSP writes `android/schemas/` during the build, so `git status --porcelain -- android/schemas` must print nothing.
-5. Uploads the JUnit XML and HTML reports as the `android-unit-test-reports` artifact, also when an earlier step failed.
+4. Asserts that `example/android/gradle.properties` sets `BackgroundLocation_exportRoomSchemas=true`. Without the property the library exports its Room schemas into its build directory, and the next check would pass without exporting anything.
+5. Asserts that the Room schema export is committed. With the property, KSP writes `android/schemas/` during the build, so `git status --porcelain -- android/schemas` must print nothing.
+6. Uploads the JUnit XML and HTML reports as the `android-unit-test-reports` artifact, also when an earlier step failed.
 
 The job differs from the build jobs on purpose:
 
 - **No `needs:`** -- A failure elsewhere never turns it into "skipped".
 - **No turbo** -- A turbo cache hit would replay the log and restore no JUnit XML.
 - **No Gradle build cache** -- The schema export is a side effect of the KSP task, which a `FROM-CACHE` result would skip. The Gradle wrapper and dependency caches under `~/.gradle` are still cached, under a key of their own.
+
+### Android Compatibility Job
+
+The `android-compat` job builds the library's real `android/` module (as Gradle project `:lib`) inside `ci/android-compat`, a minimal consumer root that emulates a React Native app: AGP and the Kotlin Gradle plugin on the root `buildscript` classpath, React Native codegen from `node_modules`, and a stand-in for the React Native Gradle plugin. It does not build an app. One matrix entry per file in `ci/android-compat/cases/`:
+
+| Case | Gradle | AGP | Kotlin (declared → loaded) | React Native | Other | Expected KSP | Tasks |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `rn077` | 8.14.3 | 8.7.2 | 2.0.21 | 0.77.3 | | `2.0.21-1.0.28` (lookup table) | assemble + unit tests |
+| `rn088-builtin-off` | 9.4.1 | 9.2.1 | 2.2.0 → 2.2.10 | 0.88.1 | `android.builtInKotlin=false` | `2.3.14` (lookup table) | assemble |
+| `rn088-builtin-on` | 9.4.1 | 9.2.1 | 2.2.0 → 2.2.10 | 0.88.1 | AGP 9 defaults (built-in Kotlin on) | `2.3.14` (lookup table) | assemble + unit tests |
+| `expo058-builtin-on` | 9.4.1 | 9.2.1 | 2.2.0 → 2.2.10 | 0.88.1 | Expo SDK 58 style root: `ext.kspVersion = "2.2.10-2.0.2"`, built-in Kotlin on | `2.3.14` (`ext.kspVersion` skipped) | assemble |
+
+Each case runs `scripts/run-android-compat.sh <case>`, which generates the TurboModule spec with codegen, runs the case's tasks with every case line passed as `-P<key>=<value>`, and then asserts:
+
+- the `[BackgroundLocation] SELECT` line (`scripts/assert-ksp-selection.sh`: exactly one line, and the `ksp=`, `agp=`, `kgp=`, `builtInKotlin=` and `via` tokens of the case);
+- that the KSP plugin that actually loaded is the selected version;
+- that `room.schemaLocation` points into the library's build directory and nothing under `android/schemas` changed;
+- for the cases with unit tests, the JUnit results (`scripts/assert-junit-results.sh`).
+
+The job has no `needs:` and no Gradle build cache (the KSP selection runs at configuration time, and the point is to compile the library with that KSP). The Gradle log and test reports are uploaded as `android-compat-<case>`. The fixture has no Gradle wrapper; to run a case locally, point `GRADLE` at a Gradle of the case's version (JDK 17, `ANDROID_HOME`, and `yarn` once in the repository root):
+
+```bash
+GRADLE=/path/to/gradle-8.14.3/bin/gradle ./scripts/run-android-compat.sh rn077
+GRADLE=/path/to/gradle-9.4.1/bin/gradle ./scripts/run-android-compat.sh rn088-builtin-on -Pcompat.compileSdk=36
+```
+
+Arguments after the case name go to Gradle, and a later `-P` wins (the second command builds with platform 36 when 37 is not installed). See `ci/android-compat/README.md` for the details. To add a case, add a file to `cases/` and its name to the matrix in `ci.yml`.
 
 ### Motion Activity Compile Checks
 
@@ -389,7 +418,7 @@ yarn prepare
 ./scripts/verify-expo-tarball.sh all --sdk 54
 ```
 
-The last command reproduces the `build-library` tarball check and an `expo tarball (sdk-54)` job. `yarn test:android` and `yarn test:ios` run the test steps of the `android-unit-tests` and `build-ios` jobs. The Expo prebuild and native build jobs are reproduced step by step in "Working on the Expo Config Plugin" in the [Contributing guide](./contributing.md).
+The last command reproduces the `build-library` tarball check and an `expo tarball (sdk-54)` job. `yarn test:android` and `yarn test:ios` run the test steps of the `android-unit-tests` and `build-ios` jobs, and `scripts/run-android-compat.sh <case>` runs one `android compat` job (see [Android Compatibility Job](#android-compatibility-job)). The Expo prebuild and native build jobs are reproduced step by step in "Working on the Expo Config Plugin" in the [Contributing guide](./contributing.md).
 
 #### Pre-release not triggered
 

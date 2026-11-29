@@ -234,7 +234,7 @@ const meta = pkg.peerDependenciesMeta || {};
 if (!peers.expo) problems.push("peerDependencies.expo is missing");
 if (!(meta.expo && meta.expo.optional === true)) problems.push("peerDependenciesMeta.expo.optional must be true");
 if ("@expo/config-plugins" in peers) problems.push("peerDependencies must not list @expo/config-plugins");
-if (peers["react-native"] !== ">=0.73.0") problems.push("peerDependencies.react-native must stay \">=0.73.0\", found " + peers["react-native"]);
+if (peers["react-native"] !== ">=0.77.0") problems.push("peerDependencies.react-native must stay \">=0.77.0\", found " + peers["react-native"]);
 for (const hook of ["preinstall", "install", "postinstall"]) {
   if (pkg.scripts && pkg.scripts[hook]) problems.push("scripts." + hook + " would run on every consumer install");
 }

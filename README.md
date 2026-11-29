@@ -35,10 +35,22 @@ A TurboModule for the React Native New Architecture. Drives a foreground service
 
 | Requirement     | Version                                                     |
 | --------------- | ----------------------------------------------------------- |
-| React Native    | >=0.73 (New Architecture required)                          |
+| React Native    | >=0.77 (New Architecture required)                          |
 | iOS             | >=16.0                                                      |
 | Android minSdk  | 24                                                          |
+| Android Kotlin  | 2.0+ (from the app's toolchain)                             |
 | Expo (optional) | SDK 54+ with a development build (Expo Go is not supported) |
+
+### Android toolchain compatibility
+
+| React Native | Kotlin                         | AGP          | Expo SDK | KSP the library selects                                  | Tested                                                                   |
+| ------------ | ------------------------------ | ------------ | -------- | -------------------------------------------------------- | ------------------------------------------------------------------------ |
+| 0.77–0.79    | 2.0.21                         | 8.7.2–8.8.2  | —        | `2.0.21-1.0.28`                                          | CI (`android compat`, React Native 0.77.3)                               |
+| 0.80–0.86    | 2.1.20                         | 8.9.2–8.12.0 | 54–57    | `2.1.20-2.0.1`                                           | CI (example app on React Native 0.81, `example-expo` on Expo SDK 54)     |
+| 0.87–0.88    | 2.2.0 (AGP 9.2.1 loads 2.2.10) | 9.2.1        | 58       | `2.3.14`, built-in Kotlin off or on (see below for Expo) | CI (`android compat`, React Native 0.88.1 and an Expo SDK 58 style root) |
+| ≤ 0.76       | 1.9 or older                   | —            | —        | none: not supported                                      | —                                                                        |
+
+The library adds no Android Gradle plugin (AGP) or Kotlin Gradle plugin to your build; it uses the app's. It picks the KSP version that Room needs in this order: a KSP plugin your root build already loads; the `BackgroundLocation_kspVersion` Gradle property; `rootProject.ext.kspVersion`, which Expo sets (SDK 54 and 57: `2.1.20-2.0.1`, SDK 58: `2.2.10-2.0.2`; with AGP 9 built-in Kotlin on, only a KSP 2.3+ value is used; otherwise the next step decides); a built-in table keyed by the loaded Kotlin Gradle plugin version. An Expo SDK 58 app with the template's `android.builtInKotlin=false` therefore builds with Expo's `2.2.10-2.0.2`. The build prints the choice as one `[BackgroundLocation] SELECT agp=… kgp=… builtInKotlin=… ksp=… via …` line. For a toolchain the table does not know, the build stops with a message that names `kspVersion`: set `BackgroundLocation_kspVersion=<KSP release for your Kotlin Gradle plugin>` in `android/gradle.properties`. See [Compatibility](https://gabriel-sisjr.github.io/react-native-background-location/docs/getting-started/installation#compatibility) and [Troubleshooting](https://gabriel-sisjr.github.io/react-native-background-location/docs/troubleshooting#android-build-fails-with-a-backgroundlocation-ksp-error).
 
 ## Installation
 
@@ -53,7 +65,7 @@ Autolinking registers the library with Gradle and CocoaPods, and Gradle's manife
 
 ### Expo
 
-Requires version 1.1.0 or later of this package (the first release that ships the config plugin), Expo SDK 54 or later and a [development build](https://docs.expo.dev/develop/development-builds/introduction/) (Expo Go is not supported).
+Requires version 1.2.0 or later of this package (the first stable release that ships the config plugin; it was first published in the `1.1.0-rc` pre-release), Expo SDK 54 or later and a [development build](https://docs.expo.dev/develop/development-builds/introduction/) (Expo Go is not supported).
 
 ```bash
 npx expo install @gabriel-sisjr/react-native-background-location

@@ -1,18 +1,158 @@
 buildscript {
-  ext.getExtOrDefault = {name ->
+  // A buildscript {} block is compiled and run on its own, before the rest of this file:
+  // script-level `def`s are not visible in here, and `def`s made in here are not visible
+  // outside. Everything the body of the script needs is published through `ext`.
+  ext.getExtOrDefault = { name ->
     return rootProject.ext.has(name) ? rootProject.ext.get(name) : project.properties['BackgroundLocation_' + name]
   }
+
+  // The root build's classloader (root buildscript classpath + settings/pluginManagement
+  // plugins). This project's buildscript classloader is its child and delegates
+  // parent-first, so a plugin class found here is the one `apply plugin:` will use,
+  // whatever this block adds to its own classpath.
+  def rootLoader = rootProject.buildscript.classLoader
+  def loadFromRoot = { String fqcn ->
+    try {
+      return Class.forName(fqcn, false, rootLoader)
+    } catch (ClassNotFoundException | LinkageError ignored) {
+      return null
+    }
+  }
+  def parseVersion = { Object raw ->
+    def m = (raw?.toString() ?: '') =~ /^(\d+)\.(\d+)(?:\.(\d+))?/
+    return m.find() ? [m.group(1) as int, m.group(2) as int, (m.group(3) ?: '0') as int] : null
+  }
+  def atLeast = { List v, List min ->
+    for (int i = 0; i < 3; i++) {
+      if (v[i] != min[i]) return v[i] > min[i]
+    }
+    return true
+  }
+  def fail = { String why ->
+    throw new GradleException(
+      "[BackgroundLocation] ${why} Set `kspVersion` in the root build.gradle " +
+        "(buildscript { ext { kspVersion = \"<ksp version for your Kotlin Gradle plugin>\" } }) " +
+        "or `BackgroundLocation_kspVersion=<version>` in gradle.properties."
+    )
+  }
+
+  // ---- Android Gradle plugin loaded by the root build ----
+  String agpVersion = null
+  for (cn in ['com.android.Version', 'com.android.builder.model.Version']) {
+    def c = loadFromRoot(cn)
+    if (c != null) {
+      try {
+        agpVersion = c.getField('ANDROID_GRADLE_PLUGIN_VERSION').get(null)?.toString()
+      } catch (Throwable ignored) {
+      }
+    }
+    if (agpVersion != null) break
+  }
+  if (agpVersion == null) {
+    throw new GradleException(
+      "[BackgroundLocation] The Android Gradle plugin is not on the root build classpath. " +
+        "Apply it in the root build.gradle (React Native app templates already do)."
+    )
+  }
+  def agp = parseVersion(agpVersion)
+  // AGP 9 enables built-in Kotlin unless `android.builtInKotlin=false`.
+  boolean builtInKotlin = agp[0] >= 9 &&
+    providers.gradleProperty('android.builtInKotlin').getOrElse('true') != 'false'
+
+  // ---- Kotlin Gradle plugin loaded by the root build ----
+  // AGP 9 depends on KGP itself, so it is loadable even when the root declares no KGP.
+  String kgpVersion = null
+  String kgpSource = null
+  def kgpWrapper = loadFromRoot('org.jetbrains.kotlin.gradle.plugin.KotlinPluginWrapperKt')
+  if (kgpWrapper == null) {
+    throw new GradleException(
+      "[BackgroundLocation] The Kotlin Gradle plugin is not on the root build classpath (AGP ${agpVersion}). " +
+        "Add classpath(\"org.jetbrains.kotlin:kotlin-gradle-plugin:<version>\") to the root build.gradle " +
+        "(React Native app templates already do)."
+    )
+  }
+  try {
+    kgpVersion = kgpWrapper.getMethod('getKotlinPluginVersion', org.gradle.api.Project).invoke(null, project)?.toString()
+    kgpSource = 'loaded KGP'
+  } catch (Throwable ignored) {
+    kgpVersion = getExtOrDefault('kotlinVersion')?.toString()
+    kgpSource = 'kotlinVersion (ext or BackgroundLocation_kotlinVersion)'
+  }
+  def kgp = parseVersion(kgpVersion)
+
+  // ---- KSP selection ----
+  // KSP releases tied to one Kotlin version (exact Kotlin version -> KSP). Room 2.8.5 is
+  // verified on the rows marked "tested"; the others come from Maven Central metadata.
+  def kspForKotlin = [
+    '2.0.0' : '2.0.0-1.0.24',
+    '2.0.10': '2.0.10-1.0.24',
+    '2.0.20': '2.0.20-1.0.25',
+    '2.0.21': '2.0.21-1.0.28', // tested (KSP1 and ksp.useKSP2=true)
+    '2.1.0' : '2.1.0-1.0.29',
+    '2.1.10': '2.1.10-1.0.31',
+    '2.1.20': '2.1.20-2.0.1',  // tested
+    '2.1.21': '2.1.21-2.0.2',
+    '2.2.0' : '2.2.0-2.0.2',   // used only below AGP 8.12 and without built-in Kotlin
+    '2.2.10': '2.2.10-2.0.2',  // tested (built-in Kotlin off only)
+    '2.2.20': '2.2.20-2.0.4',
+    '2.2.21': '2.2.21-2.0.5',
+  ]
+  // KSP 2.3.x is not tied to a Kotlin version. It needs KGP >= 2.2.0 and AGP >= 8.12.0
+  // (KSP's MINIMUM_SUPPORTED_AGP_VERSION), and it is the only line that supports AGP's
+  // built-in Kotlin.
+  String kspUntied = '2.3.14'
+  boolean untiedOk = kgp != null && atLeast(kgp, [2, 2, 0]) && atLeast(agp, [8, 12, 0])
+  def pickFromTable = {
+    if (untiedOk) return kspUntied
+    if (kgp != null && atLeast(kgp, [2, 3, 0])) {
+      fail("KSP ${kspUntied} requires AGP 8.12.0 or newer (found AGP ${agpVersion}, KGP ${kgpVersion}).")
+    }
+    def v = kspForKotlin[kgpVersion]
+    if (v == null) fail("No known KSP release for Kotlin Gradle plugin ${kgpVersion} (AGP ${agpVersion}).")
+    return v
+  }
+  // Only the untied line (plain "x.y.z", 2.3.0+) supports built-in Kotlin; "<kotlin>-<ksp>" releases do not.
+  def kspSupportsBuiltInKotlin = { String v -> v ==~ /\d+\.\d+\.\d+/ && atLeast(parseVersion(v), [2, 3, 0]) }
+
+  String kspVersion = null   // null = no classpath entry
+  String kspReason
+  def kspRootClass = loadFromRoot('com.google.devtools.ksp.gradle.KspGradleSubplugin')
+  String override = providers.gradleProperty('BackgroundLocation_kspVersion').getOrNull()
+  if (kspRootClass != null) {
+    kspReason = "already loaded by the root build (${kspRootClass.protectionDomain?.codeSource?.location})"
+  } else if (override != null) {
+    kspVersion = override
+    kspReason = 'BackgroundLocation_kspVersion'
+  } else if (rootProject.ext.has('kspVersion')) {
+    String rootKsp = rootProject.ext.get('kspVersion').toString()
+    if (builtInKotlin && !kspSupportsBuiltInKotlin(rootKsp)) {
+      // e.g. Expo SDK 58 sets kspVersion = "2.2.10-2.0.2", which fails with built-in Kotlin
+      // ("Using kotlin.sourceSets DSL to add Kotlin sources is not allowed with built-in Kotlin").
+      kspVersion = pickFromTable()
+      kspReason = "lookup table (rootProject.ext.kspVersion=${rootKsp} does not support AGP built-in Kotlin)"
+    } else {
+      kspVersion = rootKsp
+      kspReason = 'rootProject.ext.kspVersion'
+    }
+  } else {
+    kspVersion = pickFromTable()
+    kspReason = 'lookup table'
+  }
+  if (builtInKotlin && kspVersion != null && !kspSupportsBuiltInKotlin(kspVersion)) {
+    fail("KSP ${kspVersion} does not support AGP built-in Kotlin (AGP ${agpVersion}); use KSP 2.3.0 or newer, or set android.builtInKotlin=false.")
+  }
+  logger.lifecycle("[BackgroundLocation] SELECT agp=${agpVersion} kgp=${kgpVersion} (${kgpSource}) builtInKotlin=${builtInKotlin} " +
+    "ksp=${kspVersion ?: '(root)'} via ${kspReason}")
 
   repositories {
     google()
     mavenCentral()
   }
-
   dependencies {
-    classpath "com.android.tools.build:gradle:8.7.2"
-    // noinspection DifferentKotlinGradleVersion
-    classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:${getExtOrDefault('kotlinVersion')}"
-    classpath "com.google.devtools.ksp:com.google.devtools.ksp.gradle.plugin:2.1.20-1.0.32"
+    // No AGP or KGP entries: the root build provides both (React Native and Expo app templates do).
+    if (kspVersion != null) {
+      classpath "com.google.devtools.ksp:com.google.devtools.ksp.gradle.plugin:${kspVersion}"
+    }
   }
 }
 
@@ -35,6 +175,13 @@ def getExtOrIntegerDefault(name) {
   return rootProject.ext.has(name) ? rootProject.ext.get(name) : (project.properties["BackgroundLocation_" + name]).toInteger()
 }
 
+// Room schema export. Library development (example/android sets the property) exports into the
+// committed android/schemas. Every other build exports into this module's build dir: Room warns
+// when no location is given, and consumer builds must not write into the shipped schemas.
+def roomSchemaLocation = providers.gradleProperty("BackgroundLocation_exportRoomSchemas").getOrElse("false") == "true"
+  ? "$projectDir/schemas"
+  : layout.buildDirectory.dir("roomSchemas").get().asFile.absolutePath
+
 android {
   namespace "com.backgroundlocation"
 
@@ -44,9 +191,8 @@ android {
     minSdk = getExtOrIntegerDefault("minSdkVersion")
     targetSdk = getExtOrIntegerDefault("targetSdkVersion")
 
-    // Export Room schemas for migration testing and validation
     ksp {
-      arg("room.schemaLocation", "$projectDir/schemas")
+      arg("room.schemaLocation", roomSchemaLocation)
       arg("room.incremental", "true")
     }
   }
@@ -107,10 +253,9 @@ dependencies {
   // WorkManager for safe recovery on Android 12+
   implementation "androidx.work:work-runtime-ktx:2.9.0"
 
-  // Room
-  def room = "2.6.1"
+  // Room. Since 2.7 the coroutine and Flow APIs live in room-runtime (room-ktx is empty).
+  def room = "2.8.5"
   implementation("androidx.room:room-runtime:$room")
-  implementation("androidx.room:room-ktx:$room")
   ksp("androidx.room:room-compiler:$room")
 
   // Test

@@ -425,13 +425,14 @@ internal fun applyMigrationPolicy(
 ): RoomDatabase.Builder<LocationDatabase> =
   builder
     .addMigrations(MIGRATION_1_2)
-    .fallbackToDestructiveMigration()
+    // dropAllTables = false: drop only the Room entity tables (Room 2.6 no-arg behaviour)
+    .fallbackToDestructiveMigration(dropAllTables = false)
 ```
 
 - Registered migrations always win, so upgrades keep the data.
-- `fallbackToDestructiveMigration()` remains only for paths with no registered migration: a downgrade or an unknown version.
+- `fallbackToDestructiveMigration(dropAllTables = false)` remains only for paths with no registered migration: a downgrade or an unknown version. It drops and recreates only the library's four tables, like the no-argument call did on Room 2.6 (Room 2.8 deprecates that call; `dropAllTables = true` would drop every table in the database file).
 - A migration that left a mismatched schema would fail when the database opens; the fallback does not cover that case. `LocationDatabaseMigrationTest` (Robolectric, run by `yarn test:android`) guards it: it migrates a version 1 database with rows in all four tables and validates the version 2 schema with every row intact.
-- KSP exports every schema to `android/schemas/com.backgroundlocation.database.LocationDatabase/` (`1.json` unchanged, `2.json` added). The migration test reads them as test assets, and CI fails when the export is not committed.
+- The library uses Room 2.8.5 (`room-runtime` and the KSP `room-compiler`; no `room-ktx`, which has been empty since Room 2.7). In the library's development builds (`BackgroundLocation_exportRoomSchemas=true`, set in `example/android/gradle.properties`) KSP exports every schema to `android/schemas/com.backgroundlocation.database.LocationDatabase/` (`1.json` unchanged, `2.json` added). The migration test reads them as test assets, and CI fails when the export is not committed. Every other build, app builds included, exports into the library module's build directory (`build/roomSchemas`).
 - The version 2 columns stay last in `TrackingStateEntity`, in this order, so the generated `CREATE TABLE` matches the `ALTER TABLE` statements.
 
 ### LocationStorage

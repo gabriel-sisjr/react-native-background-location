@@ -26,7 +26,7 @@ Complete setup guide for configuring `@gabriel-sisjr/react-native-background-loc
 | Xcode | 14.0+ | Required for Swift 5.7+ and iOS 16 SDK |
 | CocoaPods | 1.13+ | Or use `bundler` to manage the version |
 | iOS Deployment Target | 16.0+ | Set in both Podfile and Xcode project |
-| React Native | 0.76+ | New Architecture (TurboModules) required |
+| React Native | 0.77+ | New Architecture (TurboModules) required |
 | Node.js | 18+ | For Metro bundler |
 
 ## Step 1: Install CocoaPods Dependencies

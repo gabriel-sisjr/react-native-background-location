@@ -146,8 +146,14 @@ jobs:
             AlarmMotionTimersTest MotionActivityReceiverTest MotionPendingIntentsRoundTripTest \
             LocationStorageTest
 
-      # KSP exports the Room schema into android/schemas on every build; a
-      # modified or untracked file there means the committed schema is stale.
+      # The library exports Room schemas only when this property is true, so
+      # without it the next check would pass without exporting anything.
+      - name: Assert the example exports the Room schemas
+        run: grep -qx 'BackgroundLocation_exportRoomSchemas=true' example/android/gradle.properties
+
+      # KSP exports the Room schema into android/schemas on every library build
+      # with BackgroundLocation_exportRoomSchemas=true (example/android sets it);
+      # a modified or untracked file there means the committed schema is stale.
       - name: Assert the Room schema export is committed
         run: |
           git status --porcelain -- android/schemas
@@ -161,6 +167,116 @@ jobs:
           path: |
             android/build/test-results/testDebugUnitTest/
             android/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: warn
+          retention-days: 14
+
+  # The library's android/ module built inside a minimal consumer root for each
+  # supported toolchain (ci/android-compat, see its README): AGP and KGP on the
+  # root classpath like the React Native app template, codegen from
+  # node_modules, a stand-in for the React Native Gradle plugin. Each case file
+  # in ci/android-compat/cases holds the versions and the expected KSP
+  # selection; scripts/run-android-compat.sh asserts it. Deliberately:
+  #   - no `needs:`, like android-unit-tests;
+  #   - no Gradle build cache: the KSP selection runs at configuration time and
+  #     the point is to compile the library with that KSP.
+  android-compat:
+    name: android compat (${{ matrix.case }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # rn077:              floor (RN 0.77, AGP 8.7.2, KGP 2.0.21) -> KSP 2.0.21-1.0.28
+        # rn088-builtin-off:  RN 0.88, AGP 9.2.1, built-in Kotlin off  -> KSP 2.3.14
+        # rn088-builtin-on:   RN 0.88, AGP 9.2.1 defaults (built-in on) -> KSP 2.3.14
+        # expo058-builtin-on: Expo 58 root (ext.kspVersion 2.2.10-2.0.2),
+        #                     built-in on -> overridden with KSP 2.3.14
+        case: [rn077, rn088-builtin-off, rn088-builtin-on, expo058-builtin-on]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      # node_modules provides React Native codegen for the TurboModule spec.
+      - name: Setup
+        uses: ./.github/actions/setup
+
+      - name: Read the case
+        id: case
+        env:
+          CASE: ${{ matrix.case }}
+        run: |
+          file="ci/android-compat/cases/$CASE.properties"
+          prop() { sed -n "s/^$1=//p" "$file" | tail -n 1; }
+          {
+            echo "gradle=$(prop compat.gradleVersion)"
+            if [[ " $(prop compat.tasks) " == *":testDebugUnitTest "* ]]; then
+              echo "unit-tests=true"
+            fi
+          } | tee -a "$GITHUB_OUTPUT"
+
+      - name: Install JDK
+        uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+
+      # The fixture has no wrapper: each case needs its own Gradle version.
+      # Caching stays with actions/cache below, like the other Android jobs.
+      - name: Install Gradle ${{ steps.case.outputs.gradle }}
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          gradle-version: ${{ steps.case.outputs.gradle }}
+          cache-disabled: true
+          add-job-summary: on-failure
+
+      # AGP downloads a missing compile SDK platform (android-37 for the RN 0.88
+      # cases) once the licenses are accepted.
+      - name: Finalize Android SDK
+        run: |
+          /bin/bash -c "yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null"
+
+      # One key per case: the cases resolve different AGP, KSP and React Native
+      # artifacts, and never race for the same entry.
+      - name: Cache Gradle
+        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          path: ~/.gradle/caches
+          key: ${{ runner.os }}-android-compat-gradle-${{ matrix.case }}-${{ hashFiles('ci/android-compat/**', 'android/build.gradle') }}
+          restore-keys: |
+            ${{ runner.os }}-android-compat-gradle-${{ matrix.case }}-
+
+      # Same key as android-unit-tests: same Robolectric, same jars.
+      - name: Cache Robolectric
+        if: steps.case.outputs.unit-tests == 'true'
+        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ${{ runner.os }}-robolectric-${{ hashFiles('android/build.gradle') }}
+          restore-keys: |
+            ${{ runner.os }}-robolectric-
+
+      - name: Build the library (${{ matrix.case }})
+        env:
+          CASE: ${{ matrix.case }}
+        run: bash scripts/run-android-compat.sh "$CASE"
+
+      # The runner already compares android/schemas before and after the build;
+      # git also catches files that existed before it started.
+      - name: Assert android/schemas is untouched
+        run: |
+          git status --porcelain -- android/schemas
+          test -z "$(git status --porcelain -- android/schemas)"
+
+      - name: Upload logs and test reports
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: android-compat-${{ matrix.case }}
+          path: |
+            ci/android-compat/build/${{ matrix.case }}/gradle.log
+            ci/android-compat/build/${{ matrix.case }}/lib/test-results/
+            ci/android-compat/build/${{ matrix.case }}/lib/reports/tests/
           if-no-files-found: warn
           retention-days: 14
 

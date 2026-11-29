@@ -1,0 +1,107 @@
+// Consumer root in the shape of the React Native app template: SDK and Kotlin
+// versions in `ext`, AGP and KGP on the root buildscript classpath, nothing else.
+// The library module (:lib) must pick its KSP version from what this root loads.
+//
+// Every value comes from a `compat.*` Gradle property (cases/<case>.properties).
+buildscript {
+  // A buildscript {} block is compiled on its own: helpers for it live in it.
+  def required = { String name ->
+    def value = providers.gradleProperty(name).getOrNull()
+    if (value == null || value.isEmpty()) {
+      throw new GradleException("[android-compat] Missing -P${name}. Run the fixture through scripts/run-android-compat.sh <case>.")
+    }
+    return value
+  }
+  def optional = { String name -> providers.gradleProperty(name).getOrNull() }
+
+  ext {
+    minSdkVersion = required('compat.minSdk').toInteger()
+    compileSdkVersion = required('compat.compileSdk').toInteger()
+    targetSdkVersion = required('compat.targetSdk').toInteger()
+    // RN templates set ext.kotlinVersion to the declared KGP; Expo sets it to the loaded one.
+    kotlinVersion = optional('compat.extKotlinVersion') ?: required('compat.kotlinVersion')
+    // Expo's root project plugin sets ext.kspVersion; React Native templates do not.
+    if (optional('compat.extKspVersion') != null) {
+      kspVersion = optional('compat.extKspVersion')
+    }
+  }
+
+  repositories {
+    google()
+    mavenCentral()
+  }
+  dependencies {
+    classpath("com.android.tools.build:gradle:${required('compat.agpVersion')}")
+    classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:${required('compat.kotlinVersion')}")
+  }
+}
+
+def caseName = providers.gradleProperty('compat.case').getOrElse('adhoc')
+def reactNativeVersion = providers.gradleProperty('compat.reactNativeVersion').get()
+def codegenJavaDir = file(providers.gradleProperty('compat.codegenDir').getOrElse("${layout.buildDirectory.get().asFile}/${caseName}/codegen/java"))
+if (!new File(codegenJavaDir, 'com/backgroundlocation/NativeBackgroundLocationSpec.java').isFile()) {
+  throw new GradleException("[android-compat] No codegen output in ${codegenJavaDir}. Run the fixture through scripts/run-android-compat.sh <case>.")
+}
+
+def lib = project(':lib')
+// Library outputs stay inside the fixture (one directory per case), so a fixture
+// run never mixes KSP caches or test results with android/build of the example.
+lib.layout.buildDirectory.set(layout.buildDirectory.dir("${caseName}/lib"))
+
+allprojects { p ->
+  // What React Native's Gradle plugin does for every project of an app:
+  //  - JdkConfiguratorUtils: Java 17 and Kotlin jvmToolchain(17);
+  //  - a fixed version for the versionless com.facebook.react:react-android.
+  p.pluginManager.withPlugin('com.android.library') {
+    p.extensions.getByType(com.android.build.api.variant.LibraryAndroidComponentsExtension).finalizeDsl { ext ->
+      ext.compileOptions.sourceCompatibility = JavaVersion.VERSION_17
+      ext.compileOptions.targetCompatibility = JavaVersion.VERSION_17
+    }
+    // The codegen output the React Native plugin adds to a library's sources.
+    p.android.sourceSets.main.java.srcDirs += [codegenJavaDir]
+  }
+  p.pluginManager.withPlugin('org.jetbrains.kotlin.android') {
+    p.extensions.getByName('kotlin').jvmToolchain(17)
+  }
+  p.configurations.configureEach { c ->
+    c.resolutionStrategy.eachDependency { d ->
+      if (d.requested.group == 'com.facebook.react' && d.requested.name == 'react-android' && !d.requested.version) {
+        d.useVersion(reactNativeVersion)
+        d.because('React Native Gradle plugin stand-in (compat.reactNativeVersion)')
+      }
+    }
+  }
+}
+
+lib.afterEvaluate { p ->
+  // The KSP plugin class the library build actually runs with (asserted by the runner).
+  def ksp = p.buildscript.classLoader.loadClass('com.google.devtools.ksp.gradle.KspGradleSubplugin')
+  logger.lifecycle("[android-compat] LOADED ksp=${ksp.protectionDomain.codeSource.location}")
+
+  // Consumer builds must not export Room schemas into the library's android/schemas
+  // (only BackgroundLocation_exportRoomSchemas=true does). The library may still give
+  // Room a schema location inside its own build directory.
+  def kspArgs = p.extensions.getByName('ksp').arguments
+  logger.lifecycle("[android-compat] KSP arguments: ${kspArgs}")
+  if (providers.gradleProperty('compat.allowSchemaExport').getOrElse('false') != 'true') {
+    def isInside = { File child, File parent ->
+      def c = child.canonicalFile.toPath()
+      def pa = parent.canonicalFile.toPath()
+      return c == pa || c.startsWith(pa)
+    }
+    def location = kspArgs['room.schemaLocation']
+    if (location != null) {
+      def schemaDir = p.file(location)
+      if (isInside(schemaDir, p.file('schemas'))) {
+        throw new GradleException("[android-compat] The library exports Room schemas into ${p.file('schemas')} " +
+          "(room.schemaLocation=${location}) in a consumer build. That export must stay behind BackgroundLocation_exportRoomSchemas=true.")
+      }
+      def buildDir = p.layout.buildDirectory.get().asFile
+      if (!isInside(schemaDir, buildDir)) {
+        throw new GradleException("[android-compat] room.schemaLocation=${location} is outside the library build directory " +
+          "(${buildDir}) in a consumer build.")
+      }
+      logger.lifecycle("[android-compat] room.schemaLocation is inside the library build directory: ${schemaDir}")
+    }
+  }
+}
