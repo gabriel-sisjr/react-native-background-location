@@ -5462,7 +5462,7 @@ __metadata:
   peerDependencies:
     expo: "*"
     react: ">=18.2.0"
-    react-native: ">=0.73.0"
+    react-native: ">=0.77.0"
   peerDependenciesMeta:
     expo:
       optional: true
