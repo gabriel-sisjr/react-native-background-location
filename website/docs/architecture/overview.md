@@ -104,7 +104,7 @@ Both platforms buffer location writes and flush in batches (up to 10 items, or e
 
 ### Opt-In Motion Activity
 
-Motion activity detection, and the reduction of location updates while the device is stationary, are off by default. With `motionActivity` absent, `false` or `null`, the library behaves as in 1.1.0: no Activity Recognition client (except, on Android, to remove a registration left by an earlier session), no CoreMotion call, no motion permission check or prompt, no `onMotionActivity` event and no `MOTION_*` warning.
+Motion activity detection, and the reduction of location updates while the device is stationary, are off by default. With `motionActivity` absent, `false` or `null`, the library behaves as in 1.0.x: no Activity Recognition client (except, on Android, to remove a registration left by an earlier session), no CoreMotion call, no motion permission check or prompt, no `onMotionActivity` event and no `MOTION_*` warning.
 
 ```mermaid
 graph TD

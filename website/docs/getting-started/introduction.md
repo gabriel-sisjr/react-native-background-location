@@ -60,14 +60,14 @@ keywords:
 
 | Requirement | Minimum Version |
 |---|---|
-| React Native | >= 0.73.0 |
+| React Native | >= 0.77.0 |
 | React | >= 18.2.0 |
 | New Architecture (TurboModules) | Required |
 | Node.js | 18+ |
 | Xcode (iOS) | 15+ |
 | CocoaPods (iOS) | 1.13+ |
 | Android minSdkVersion | 24 |
-| Kotlin (Android) | 1.9+ |
+| Kotlin (Android) | 2.0+, from the app's toolchain (see [Compatibility](./installation.md#compatibility)) |
 | Expo (optional) | SDK 54+ with a development build (SDK 54 needs Node.js 20.19.4+ and Xcode 16.1+, and newer SDKs raise these minimums; see the [Expo Config Plugin guide](../guides/expo-config-plugin.md)) |
 
 > **Note:** This library requires the React Native New Architecture (TurboModules) to be enabled. It does not support the legacy bridge architecture.

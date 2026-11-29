@@ -14,7 +14,7 @@ A React Native library that provides background location tracking using TurboMod
 
 ## Requirements
 
-- React Native >= 0.73.0
+- React Native >= 0.77.0 (Android needs Kotlin 2.0+; the library uses the app's AGP and Kotlin Gradle plugin and selects KSP for them, override with the Gradle property `BackgroundLocation_kspVersion`; see /docs/getting-started/installation#compatibility)
 - React >= 18.2.0
 - TurboModules (New Architecture) enabled
 - Android: min SDK 24, target SDK 34

@@ -37,7 +37,7 @@ If you are on the **bare workflow** and edit `AndroidManifest.xml` or `Info.plis
 
 | Requirement | Minimum | Notes |
 | --- | --- | --- |
-| Library version | 1.1.0 | The first release that ships the config plugin (`app.plugin.js`); 1.0.x does not have it. Check with `npm ls @gabriel-sisjr/react-native-background-location`. |
+| Library version | 1.2.0 | The first stable release that ships the config plugin (`app.plugin.js`, first published in the `1.1.0-rc` pre-release); 1.0.x does not have it. Check with `npm ls @gabriel-sisjr/react-native-background-location`. |
 | Expo SDK | 54 | React Native 0.81 and React 19.1. SDK 50–53 are not supported. See [Supported Expo SDK versions](#supported-expo-sdk-versions). |
 | Node.js | 20.19.4 | Required by Expo SDK 54. Newer SDKs raise this minimum — follow the Expo documentation for your SDK. |
 | Xcode | 16.1 | Required by Expo SDK 54 for iOS builds. Newer SDKs raise this minimum (SDK 55 already requires Xcode 26) — follow the Expo documentation for your SDK. |
@@ -59,11 +59,13 @@ The table lists what each SDK bundles, what the plugin does for the iOS deployme
 | 55 | 0.83 | 19.2 | 15.1 | Raised to 16.0 | Always on (Expo no longer allows disabling it) | Plugin prebuild and package install in CI; native builds not verified |
 | 56 | 0.85 | 19.2 | 16.4 | Unchanged (already higher) | Always on | Plugin prebuild and package install in CI; native builds not verified |
 | 57 | 0.86 | 19.2 | 16.4 | Unchanged (already higher) | Always on | Plugin prebuild and package install in CI; native builds not verified |
-| 58 | 0.88 | 19.3 | 16.4 | Unchanged (already higher) | Always on | Plugin prebuild and package install in CI; native builds not verified |
+| 58 | 0.88 | 19.3 | 16.4 | Unchanged (already higher) | Always on | Plugin prebuild and package install in CI; library Android module compiled in an Expo SDK 58 style root in CI; native app builds not verified |
 
 React Native and React versions come from each SDK's `bundledNativeModules.json`; iOS defaults come from each SDK's `Expo.podspec` and the Expo SDK documentation.
 
-**What "Verified" means.** On SDK 54, CI runs `expo prebuild` with the plugin on the `example-expo` app and then builds that app natively for Android and for the iOS Simulator. For every SDK from 54 to 58, CI also installs the packed npm package into a fresh Expo app and runs `expo prebuild` on it, checking the generated manifest, `Info.plist` and iOS deployment target. Native builds are not run on SDK 55–58, and SDKs newer than 58 are not covered at all, so treat those as unverified.
+**What "Verified" means.** On SDK 54, CI runs `expo prebuild` with the plugin on the `example-expo` app and then builds that app natively for Android and for the iOS Simulator. For every SDK from 54 to 58, CI also installs the packed npm package into a fresh Expo app and runs `expo prebuild` on it, checking the generated manifest, `Info.plist` and iOS deployment target. Native app builds are not run on SDK 55–58, and SDKs newer than 58 are not covered at all, so treat those as unverified. For SDK 58, the `android compat (expo058-builtin-on)` CI job compiles the library's Android module in an Expo SDK 58 style Gradle root (React Native 0.88.1, AGP 9.2.1, `kspVersion = "2.2.10-2.0.2"`) with built-in Kotlin on; it is not a full app build. See [Compatibility](../getting-started/installation.md#compatibility).
+
+**KSP in Expo apps.** Expo sets `rootProject.ext.kspVersion` from its Kotlin version (SDK 54 and 57: `2.1.20-2.0.1`, SDK 58: `2.2.10-2.0.2`; SDK 55 and 56 were not checked), and the library uses it, except with AGP 9 built-in Kotlin on, where only KSP 2.3 or newer works: there the library uses KSP `2.3.14`. The SDK 58 template turns built-in Kotlin off (`android.builtInKotlin=false`), so it builds with Expo's value. Library releases before 1.2.0 ignore `kspVersion`, and their `kspDebugKotlin` task fails on SDK 58; see [Troubleshooting](../troubleshooting.md#android-build-fails-at-kspdebugkotlin-after-a-react-native-or-expo-upgrade).
 
 ## Install
 
@@ -190,7 +192,7 @@ The library is a TurboModule and only works on the React Native New Architecture
 ### What the plugin does NOT set up
 
 - Foreground services or broadcast receivers — registered by the library's `AndroidManifest.xml` and merged into the app manifest by Gradle's manifest merger.
-- Gradle configuration (KSP, Room schema, Kotlin version) — declared in the library's `android/build.gradle`.
+- Gradle configuration (KSP, Room schema). The library's `android/build.gradle` uses the app's Android Gradle plugin and Kotlin Gradle plugin and selects a KSP version for them (it honors the `kspVersion` Expo sets, see [Supported Expo SDK versions](#supported-expo-sdk-versions)); the plugin writes nothing into Gradle files.
 - The iOS podspec — autolinking picks it up from the published tarball.
 - The iOS Privacy Manifest (`PrivacyInfo.xcprivacy`) — bundled inside the pod and neither generated nor modified by the plugin. The library's manifest declares precise and coarse location collection and its use of the `UserDefaults` required-reason API (reason `CA92.1`). Your **app-level** privacy manifest is still your responsibility.
 - The default notification icon and accent color (the `com.backgroundlocation.default_notification_*` meta-data entries and the `bg_location_notification_icon` / `bg_location_notification_large_icon` drawables). The plugin has no option for them, and anything you add by hand under `android/` is deleted by `npx expo prebuild --clean`. Set `color`, `smallIcon` and `largeIcon` in `notificationOptions` at runtime instead (the icons must be drawables that already exist in the app; see [Notification Customization](./notification-customization.md)). The start-up and crash-recovery notifications read only the static defaults, so the runtime options do not change their icon.
@@ -237,7 +239,7 @@ PluginError: Unable to resolve a valid config plugin for @gabriel-sisjr/react-na
 • No "app.plugin.js" file found in @gabriel-sisjr/react-native-background-location: config plugins are typically exported from an "app.plugin.js" file in the package root.
 ```
 
-The installed copy of the library is older than 1.1.0, the first release that contains `app.plugin.js`. Expo's closing hint to remove the entry from `plugins` does not apply here, and a second bullet about the library's main file not being a config plugin is a side effect of the missing file.
+The installed copy of the library is a 1.0.x release. `app.plugin.js` ships from 1.2.0 (and in the `1.1.0-rc` pre-release). Expo's closing hint to remove the entry from `plugins` does not apply here, and a second bullet about the library's main file not being a config plugin is a side effect of the missing file.
 
 **Fix.** Run `npm ls @gabriel-sisjr/react-native-background-location`. If it prints `1.0.x`, upgrade with `npx expo install @gabriel-sisjr/react-native-background-location`, then run `npx expo prebuild --clean` again.
 
@@ -329,7 +331,7 @@ Follow these steps only if you want Expo to generate `android/` and `ios/` from 
 
 If you previously edited `AndroidManifest.xml` and `Info.plist` by hand:
 
-1. **Upgrade the library to 1.1.0 or later** (the plugin ships from 1.1.0): `npx expo install @gabriel-sisjr/react-native-background-location`.
+1. **Upgrade the library to 1.2.0 or later** (the plugin ships from 1.2.0): `npx expo install @gabriel-sisjr/react-native-background-location`.
 2. **Add the plugin entry** to `app.json` (see [Configure](#configure)). If you added `expo-build-properties` only to raise `ios.deploymentTarget` to 16.0 for this library, you can remove that entry.
 3. **If you prebuild without `--clean`, remove the manual entries** from `AndroidManifest.xml` and `Info.plist` so the files come solely from the plugin (`--clean` regenerates both files anyway). The modifiers are idempotent, but keeping stale manual entries makes audits harder.
 4. **Move custom usage strings** into the plugin's `locationWhenInUseUsageDescription` / `locationAlwaysAndWhenInUseUsageDescription` / `locationAlwaysUsageDescription` props. If you use motion activity, also add the [`motionActivity`](#motionactivity) prop and move your `NSMotionUsageDescription` text into `motionActivity.usageDescription`: the prop replaces the hand-added activity-recognition permissions and Podfile flag, which step 5 deletes.

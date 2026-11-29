@@ -1,10 +1,90 @@
 # Breaking Changes
 
-## 1.1.0 (2026-10-16) - Expo config plugin (additive, no breaking changes)
+## 1.2.0 (unreleased) - React Native 0.77 floor, Android toolchain, Expo config plugin, motion activity
 
-> **Upgrade path:** v1.0.x --> v1.1.0
+> **Upgrade path:** v1.0.x --> v1.2.0
+>
+> `1.1.0` was only published as the `1.1.0-rc` pre-release (`beta` dist-tag) and never as a final release. Its content, the Expo config plugin, ships in `1.2.0` and is additive (see [Expo config plugin (additive)](#expo-config-plugin-additive) below).
 
-No breaking changes. The public TypeScript API, the TurboModule Codegen spec, the native event names and the Android/iOS runtime code are unchanged, so **bare React Native apps need no code changes**. Expo projects get a config plugin (minimum Expo SDK 54) and do not need to change any JavaScript import.
+Three changes can break a build. The TurboModule Codegen spec, the native event names and the existing runtime behaviour are unchanged, and motion activity is off by default.
+
+### 1. `react-native` peer range is now `>=0.77.0`
+
+The range was `>=0.73.0`. Projects on React Native 0.76 or older get a peer-dependency warning or error on install, and their Android build stops at configuration:
+
+```text
+[BackgroundLocation] No known KSP release for Kotlin Gradle plugin 1.9.24 (AGP 8.7.2). Set `kspVersion` in the root build.gradle (...) or `BackgroundLocation_kspVersion=<version>` in gradle.properties.
+```
+
+**Why:** in practice the range catches up with what already did not build. The old floor has not built on Android since `0.6.0` because of the library's KSP pin, and the Android sources need React Native 0.76 or newer (`BaseReactPackage`, and `Service.onTimeout(Int, Int)`, which needs `compileSdk` 35). Room 2.8 needs Kotlin 2.0 (next item), and React Native 0.77 is the first release whose template uses Kotlin 2.0 (2.0.21). Setting `kspVersion` does not help below Kotlin 2.0.
+
+**Migration:** upgrade React Native to 0.77 or newer, or stay on `1.0.x`.
+
+### 2. (Android) Room 2.8 requires Kotlin 2.0
+
+The library moves from Room 2.6.1 to 2.8.5 (Room 2.6.1 cannot run under KSP2, which Kotlin 2.1.21 and newer require) and no longer pins AGP, the Kotlin Gradle plugin or KSP: it uses the app's AGP and Kotlin and selects a KSP version for the loaded Kotlin Gradle plugin. Kotlin 2.0.0 or newer is required, and Kotlin 2.3 or newer needs AGP 8.12 or newer (KSP 2.3). The database schema (version 2) and the migration policy are unchanged, so stored data is kept.
+
+**Migration:** apps on the React Native or Expo templates need no change. Remove any workaround added for `1.0.x` that forced a KSP or Room version for this library (a `resolutionStrategy`, a patched `android/build.gradle`). When the build stops with a `[BackgroundLocation]` KSP message, because your Kotlin Gradle plugin is newer than the library's table, set the KSP release built for it in `android/gradle.properties`:
+
+```properties
+# android/gradle.properties: read only by this library.
+# The KSP release for your Kotlin Gradle plugin (2.3.x for Kotlin 2.2+ with AGP 8.12+).
+BackgroundLocation_kspVersion=2.3.14
+```
+
+or, for every library that reads it (Expo modules do), in the root `android/build.gradle`:
+
+```groovy
+buildscript {
+  ext {
+    kspVersion = "2.3.14"
+  }
+}
+```
+
+With AGP 9 built-in Kotlin only KSP 2.3.0 or newer works. When the root build already loads a KSP plugin, the library uses that one and ignores both settings. See [Compatibility](https://gabriel-sisjr.github.io/react-native-background-location/docs/getting-started/installation#compatibility) and [Troubleshooting](https://gabriel-sisjr.github.io/react-native-background-location/docs/troubleshooting#android-build-fails-with-a-backgroundlocation-ksp-error).
+
+### 3. `LocationWarningType` widened from 3 to 11 members
+
+The union gains the four warnings iOS already emitted (`LOCATION_UPDATES_PAUSED`, `LOCATION_UPDATES_RESUMED`, `PERMISSION_REVOKED`, `PERMISSION_DOWNGRADED`) and the four motion warnings (`MOTION_LOCATION_REDUCED`, `MOTION_LOCATION_RESTORED`, `MOTION_ACTIVITY_UNAVAILABLE`, `MOTION_PERMISSION_NOT_GRANTED`). Runtime behaviour of the existing warnings is unchanged, but code that switches exhaustively over the union (for example with a `never` check) stops compiling.
+
+**Migration:** handle the new members or add a `default` branch. More members may be added in minor releases.
+
+```typescript
+// Before: fails to compile with 1.2.0
+switch (warning.type) {
+  case 'SERVICE_TIMEOUT':
+  case 'TASK_REMOVED':
+  case 'LOCATION_UNAVAILABLE':
+    report(warning);
+    break;
+  default: {
+    const unreachable: never = warning.type;
+    throw new Error(unreachable);
+  }
+}
+
+// After
+switch (warning.type) {
+  case 'SERVICE_TIMEOUT':
+  case 'TASK_REMOVED':
+  case 'LOCATION_UNAVAILABLE':
+    report(warning);
+    break;
+  default:
+    console.log(`[${warning.type}] ${warning.message}`);
+}
+```
+
+### Not breaking, but visible
+
+- **(Android) Room schema export.** App builds no longer write Room schema JSON into `node_modules/@gabriel-sisjr/react-native-background-location/android/schemas`; KSP writes it into the library module's build directory. Only the library's own development builds (`BackgroundLocation_exportRoomSchemas=true`) export into `android/schemas`.
+- **(Android) Room database version 2.** The upgrade from version 1 is an additive migration that keeps every row; it runs the first time the database opens after the upgrade.
+- **Motion activity** is opt-in (`TrackingOptions.motionActivity`). Without it the library behaves as `1.0.x`. On iOS the pod gains the motion source files in every build, with CoreMotion compiled in only behind the Podfile flag.
+
+### Expo config plugin (additive)
+
+First published in `1.1.0-rc`. The public TypeScript API, the TurboModule Codegen spec, the native event names and the Android/iOS runtime code did not change for it, so **bare React Native apps need no code changes**. Expo projects get a config plugin (minimum Expo SDK 54) and do not need to change any JavaScript import.
 
 What changed in the package metadata, and when it could matter for a bare project:
 

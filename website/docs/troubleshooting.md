@@ -509,6 +509,77 @@ end
 
 ## Build / Tooling
 
+### Android build fails with a BackgroundLocation KSP error
+
+Gradle stops while it configures the library, with one of these messages:
+
+```text
+[BackgroundLocation] No known KSP release for Kotlin Gradle plugin 1.9.24 (AGP 8.7.2). Set `kspVersion` in the root build.gradle (buildscript { ext { kspVersion = "<ksp version for your Kotlin Gradle plugin>" } }) or `BackgroundLocation_kspVersion=<version>` in gradle.properties.
+[BackgroundLocation] KSP 2.3.14 requires AGP 8.12.0 or newer (found AGP 8.11.0, KGP 2.3.0). Set `kspVersion` ...
+[BackgroundLocation] KSP 2.2.10-2.0.2 does not support AGP built-in Kotlin (AGP 9.2.1); use KSP 2.3.0 or newer, or set android.builtInKotlin=false. Set `kspVersion` ...
+```
+
+**Cause.** Since 1.2.0 the library has no fixed KSP version: it takes the one the root build already loads, then `BackgroundLocation_kspVersion`, then `rootProject.ext.kspVersion`, then a built-in table keyed by the Kotlin Gradle plugin version your build loads (see [How the KSP version is selected](./getting-started/installation.md#how-the-ksp-version-is-selected)). The messages mean, in order:
+
+- the loaded Kotlin Gradle plugin is not in the table: older than 2.0 (React Native 0.76 and older), or a release newer than the library;
+- Kotlin 2.3 or newer with AGP older than 8.12: KSP 2.3 needs AGP 8.12;
+- `BackgroundLocation_kspVersion` names a KSP release older than 2.3 while AGP 9 built-in Kotlin is on. Only the KSP 2.3.x line supports built-in Kotlin. A `rootProject.ext.kspVersion` older than 2.3 is skipped in this case instead, so Expo SDK 58 apps with built-in Kotlin on get KSP 2.3.14.
+
+**Fix.**
+
+1. **Kotlin older than 2.0:** upgrade React Native to 0.77 or newer. The library needs Kotlin 2.0 (Room 2.8), and no KSP setting changes that.
+2. **Kotlin 2.3 or newer with AGP older than 8.12:** upgrade AGP to 8.12 or newer. KSP 2.3.12 and newer require AGP 8.12; an older 2.3.x release set as below avoids that check, but is not tested with this library.
+3. **Kotlin newer than the library's table:** set the KSP release built for your Kotlin Gradle plugin. KSP releases named `<kotlin>-<ksp>` (for example `2.1.21-2.0.2`) match exactly one Kotlin version; KSP 2.3.x matches Kotlin 2.2 and newer but needs AGP 8.12 or newer. Prefer the property, which only this library reads:
+
+   ```properties title="android/gradle.properties"
+   BackgroundLocation_kspVersion=2.3.14
+   ```
+
+   or set it for every library that reads `kspVersion` (Expo modules do) in the root build:
+
+   ```groovy title="android/build.gradle"
+   buildscript {
+     ext {
+       kspVersion = "2.3.14"
+     }
+   }
+   ```
+
+4. **Built-in Kotlin:** use KSP 2.3.0 or newer, or turn built-in Kotlin off with `android.builtInKotlin=false` in `android/gradle.properties`.
+5. Rebuild and check the line Gradle prints while it configures the library:
+
+   ```text
+   [BackgroundLocation] SELECT agp=9.2.1 kgp=2.2.10 (loaded KGP) builtInKotlin=true ksp=2.3.14 via BackgroundLocation_kspVersion
+   ```
+
+   `ksp=(root)` means the root build already loads a KSP plugin; then the library uses that one and ignores both settings, so the root's KSP version must match its Kotlin Gradle plugin.
+
+Two related messages say that the root build lacks a plugin the library expects from it: `The Android Gradle plugin is not on the root build classpath` and `The Kotlin Gradle plugin is not on the root build classpath (AGP …)`. The library adds neither plugin itself. Add them to the root `android/build.gradle` as the React Native template does (with AGP 9, the Kotlin Gradle plugin comes with AGP).
+
+**Related:** [Compatibility](./getting-started/installation.md#compatibility), [Overriding the KSP version](./getting-started/installation.md#overriding-the-ksp-version)
+
+---
+
+### Android build fails at kspDebugKotlin after a React Native or Expo upgrade
+
+After moving to React Native 0.87 or newer, or Expo SDK 58 (Kotlin 2.2, AGP 9), the Android build of an app on library 1.0.x fails:
+
+```text
+* What went wrong:
+Could not create task ':gabriel-sisjr_react-native-background-location:kspDebugKotlin'.
+> Cannot query the value of task ':gabriel-sisjr_react-native-background-location:kspDebugKotlin' property 'classpathSnapshotProperties.useClasspathSnapshot' because it has no value available.
+```
+
+Before that, AGP 9 can also stop the build with `Cannot add extension with name 'kotlin'`.
+
+**Cause.** 1.0.x pins KSP `2.1.20-1.0.32`, which does not work with the Kotlin Gradle plugin 2.2 that React Native 0.87 and 0.88 and Expo SDK 58 load, and Room 2.6.1, which fails under every KSP2 release (`unexpected jvm signature V`). Forcing another KSP version therefore does not help on 1.0.x. 1.0.0 also applied `kotlin-android` on top of AGP 9's built-in Kotlin.
+
+**Fix.** Upgrade to 1.2.0 or later, which selects KSP from your toolchain and uses Room 2.8.5. Remove any workaround added for 1.0.x (a `resolutionStrategy` that forces KSP, a patched copy of the library's `android/build.gradle`), then rebuild and check the `[BackgroundLocation] SELECT` line. If the build then stops with a `[BackgroundLocation]` KSP message, see [the previous entry](#android-build-fails-with-a-backgroundlocation-ksp-error).
+
+**Related:** [Compatibility](./getting-started/installation.md#compatibility)
+
+---
+
 ### TurboModule Codegen fails with "Type not supported" or missing spec files
 
 Building the iOS or Android app fails at the Codegen step, complaining about enum types, object arrays, or missing generated headers.

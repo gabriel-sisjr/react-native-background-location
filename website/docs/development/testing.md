@@ -83,6 +83,8 @@ cd example/android && ./gradlew :gabriel-sisjr_react-native-background-location:
 
 It needs JDK 17 and the Android SDK. The motion classes are `MotionGateTest`, `MotionClassifierTest`, `MotionOptionsTest`, `MotionPermissionsTest`, `MotionPendingIntentsTest`, `MotionSessionTest`, `AlarmMotionTimersTest`, `MotionActivityReceiverTest` and `MotionPendingIntentsRoundTripTest`; `LocationDatabaseMigrationTest` (Robolectric) migrates a version 1 Room database to version 2 and checks that every row survives, and `LocationStorageTest` checks the fire-and-forget flush that runs before location updates are reduced, against a mocked DAO. The existing provider, flow and `RecoveryWorker` tests run too. The JUnit XML reports are written to `android/build/test-results/testDebugUnitTest`.
 
+The same tests also run with the React Native 0.77 and 0.88 (AGP 9, built-in Kotlin on) toolchains in the Android compatibility fixture: `scripts/run-android-compat.sh rn077` and `scripts/run-android-compat.sh rn088-builtin-on` (see [CI/CD](./ci-cd.md#android-compatibility-job); results under `ci/android-compat/build/<case>/lib/test-results/testDebugUnitTest`).
+
 ### iOS Motion Unit Tests (Swift)
 
 ```bash
