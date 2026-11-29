@@ -98,15 +98,15 @@ The `android-compat` job builds the library's real `android/` module (as Gradle 
 | Case | Gradle | AGP | Kotlin (declared → loaded) | React Native | Other | Expected KSP | Tasks |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | `rn077` | 8.14.3 | 8.7.2 | 2.0.21 | 0.77.3 | | `2.0.21-1.0.28` (lookup table) | assemble + unit tests |
-| `rn088-builtin-off` | 9.4.1 | 9.2.1 | 2.2.0 → 2.2.10 | 0.88.1 | `android.builtInKotlin=false` | `2.3.14` (lookup table) | assemble |
-| `rn088-builtin-on` | 9.4.1 | 9.2.1 | 2.2.0 → 2.2.10 | 0.88.1 | AGP 9 defaults (built-in Kotlin on) | `2.3.14` (lookup table) | assemble + unit tests |
-| `expo058-builtin-on` | 9.4.1 | 9.2.1 | 2.2.0 → 2.2.10 | 0.88.1 | Expo SDK 58 style root: `ext.kspVersion = "2.2.10-2.0.2"`, built-in Kotlin on | `2.3.14` (`ext.kspVersion` skipped) | assemble |
+| `rn088-builtin-off` | 9.4.1 | 9.2.1 | 2.2.0 → 2.2.10 | 0.88.1 | `android.builtInKotlin=false`, `android.newDsl=false` | `2.3.14` (lookup table) | assemble |
+| `rn088-builtin-on` | 9.4.1 | 9.2.1 | 2.2.0 → 2.2.10 | 0.88.1 | AGP 9 defaults (built-in Kotlin and new DSL on) | `2.3.14` (lookup table) | assemble + unit tests |
+| `expo058-builtin-on` | 9.4.1 | 9.2.1 | 2.2.0 → 2.2.10 | 0.88.1 | Expo SDK 58 style root: `ext.kotlinVersion = "2.2.10"`, `ext.kspVersion = "2.2.10-2.0.2"`, `android.newDsl=false`, built-in Kotlin on | `2.3.14` (`ext.kspVersion` skipped) | assemble |
 
 Each case runs `scripts/run-android-compat.sh <case>`, which generates the TurboModule spec with codegen, runs the case's tasks with every case line passed as `-P<key>=<value>`, and then asserts:
 
 - the `[BackgroundLocation] SELECT` line (`scripts/assert-ksp-selection.sh`: exactly one line, and the `ksp=`, `agp=`, `kgp=`, `builtInKotlin=` and `via` tokens of the case);
 - that the KSP plugin that actually loaded is the selected version;
-- that `room.schemaLocation` points into the library's build directory and nothing under `android/schemas` changed;
+- that `room.schemaLocation` points into the library's build directory (checked by the fixture's `build.gradle`) and nothing under `android/schemas` changed;
 - for the cases with unit tests, the JUnit results (`scripts/assert-junit-results.sh`).
 
 The job has no `needs:` and no Gradle build cache (the KSP selection runs at configuration time, and the point is to compile the library with that KSP). The Gradle log and test reports are uploaded as `android-compat-<case>`. The fixture has no Gradle wrapper; to run a case locally, point `GRADLE` at a Gradle of the case's version (JDK 17, `ANDROID_HOME`, and `yarn` once in the repository root):

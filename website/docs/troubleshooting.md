@@ -521,7 +521,7 @@ Gradle stops while it configures the library, with one of these messages:
 
 **Cause.** Since 1.2.0 the library has no fixed KSP version: it takes the one the root build already loads, then `BackgroundLocation_kspVersion`, then `rootProject.ext.kspVersion`, then a built-in table keyed by the Kotlin Gradle plugin version your build loads (see [How the KSP version is selected](./getting-started/installation.md#how-the-ksp-version-is-selected)). The messages mean, in order:
 
-- the loaded Kotlin Gradle plugin is not in the table: older than 2.0 (React Native 0.76 and older), or a release newer than the library;
+- the loaded Kotlin Gradle plugin is not in the table: older than 2.0 (React Native 0.76 and older), or a 2.0–2.2 patch release the table does not list (Kotlin 2.2 or newer on AGP 8.12 or newer always gets KSP 2.3.14);
 - Kotlin 2.3 or newer with AGP older than 8.12: KSP 2.3 needs AGP 8.12;
 - `BackgroundLocation_kspVersion` names a KSP release older than 2.3 while AGP 9 built-in Kotlin is on. Only the KSP 2.3.x line supports built-in Kotlin. A `rootProject.ext.kspVersion` older than 2.3 is skipped in this case instead, so Expo SDK 58 apps with built-in Kotlin on get KSP 2.3.14.
 

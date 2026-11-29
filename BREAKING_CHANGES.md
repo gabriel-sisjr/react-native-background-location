@@ -1,6 +1,6 @@
 # Breaking Changes
 
-## 1.2.0 (unreleased) - React Native 0.77 floor, Android toolchain, Expo config plugin, motion activity
+## 1.2.0 (2026-11-29) - React Native 0.77 floor, Android toolchain, Expo config plugin, motion activity
 
 > **Upgrade path:** v1.0.x --> v1.2.0
 >
@@ -22,7 +22,7 @@ The range was `>=0.73.0`. Projects on React Native 0.76 or older get a peer-depe
 
 ### 2. (Android) Room 2.8 requires Kotlin 2.0
 
-The library moves from Room 2.6.1 to 2.8.5 (Room 2.6.1 cannot run under KSP2, which Kotlin 2.1.21 and newer require) and no longer pins AGP, the Kotlin Gradle plugin or KSP: it uses the app's AGP and Kotlin and selects a KSP version for the loaded Kotlin Gradle plugin. Kotlin 2.0.0 or newer is required, and Kotlin 2.3 or newer needs AGP 8.12 or newer (KSP 2.3). The database schema (version 2) and the migration policy are unchanged, so stored data is kept.
+The library moves from Room 2.6.1 to 2.8.5 (Room 2.6.1 cannot run under KSP2, which Kotlin 2.1.21 and newer require) and no longer pins AGP, the Kotlin Gradle plugin or KSP: it uses the app's AGP and Kotlin and selects a KSP version for the loaded Kotlin Gradle plugin. Kotlin 2.0.0 or newer is required, and Kotlin 2.3 or newer needs AGP 8.12 or newer (KSP 2.3). The database moves from schema version 1 to 2 through an additive migration (`MIGRATION_1_2`), so stored data is kept (see [Not breaking, but visible](#not-breaking-but-visible)); the destructive fallback (`fallbackToDestructiveMigration(dropAllTables = false)`) now applies only to downgrades and unknown versions.
 
 **Migration:** apps on the React Native or Expo templates need no change. Remove any workaround added for `1.0.x` that forced a KSP or Room version for this library (a `resolutionStrategy`, a patched `android/build.gradle`). When the build stops with a `[BackgroundLocation]` KSP message, because your Kotlin Gradle plugin is newer than the library's table, set the KSP release built for it in `android/gradle.properties`:
 
@@ -100,7 +100,7 @@ Expo users: add the plugin to `plugins` and run `expo prebuild --clean`. The plu
 
 > **Upgrade path:** v0.13.x --> v0.14.0
 >
-> **Full migration guide:** [`docs/migration/v0.14.0.md`](https://gabriel-sisjr.github.io/react-native-background-location/docs/migration/v0-14-0) -- includes a 2-minute sed/Node codemod, step-by-step instructions, common pitfalls, and the full affected-symbols table. The summary below is for the changelog; the migration guide is the authoritative reference.
+> **Full migration guide:** [`docs/migration/v0.14.0.md`](https://github.com/gabriel-sisjr/react-native-background-location/blob/b977adbdafa58a10ae4d6d21a5267cf8abdb6e39/website/docs/migration/v0-14-0.md) -- includes a 2-minute sed/Node codemod, step-by-step instructions, common pitfalls, and the full affected-symbols table. The summary below is for the changelog; the migration guide is the authoritative reference.
 
 One breaking change to the public TypeScript API surface. **Compile-time error only** -- your build will fail until migrated, but there are zero silent runtime regressions and no native (Android/iOS) code changed.
 
@@ -118,9 +118,9 @@ import { startTracking } from '@gabriel-sisjr/react-native-background-location';
 await startTracking('trip-123');
 ```
 
-**Why:** tree-shaking, IDE auto-import consistency, and alignment with the rest of the API (geofencing + hooks were already named exports). See the [migration guide](https://gabriel-sisjr.github.io/react-native-background-location/docs/migration/v0-14-0#why-this-changed) for the full rationale.
+**Why:** tree-shaking, IDE auto-import consistency, and alignment with the rest of the API (geofencing + hooks were already named exports). See the [migration guide](https://github.com/gabriel-sisjr/react-native-background-location/blob/b977adbdafa58a10ae4d6d21a5267cf8abdb6e39/website/docs/migration/v0-14-0.md#why-this-changed) for the full rationale.
 
-**Migration:** see [`docs/migration/v0.14.0.md`](https://gabriel-sisjr.github.io/react-native-background-location/docs/migration/v0-14-0) for a codemod, step-by-step, and pitfalls.
+**Migration:** see [`docs/migration/v0.14.0.md`](https://github.com/gabriel-sisjr/react-native-background-location/blob/b977adbdafa58a10ae4d6d21a5267cf8abdb6e39/website/docs/migration/v0-14-0.md) for a codemod, step-by-step, and pitfalls.
 
 # Breaking Changes - v0.12.0
 
