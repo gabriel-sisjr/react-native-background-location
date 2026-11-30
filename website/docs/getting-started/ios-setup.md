@@ -23,7 +23,7 @@ Complete setup guide for configuring `@gabriel-sisjr/react-native-background-loc
 
 | Requirement | Minimum Version | Notes |
 |---|---|---|
-| Xcode | 14.0+ | Required for Swift 5.7+ and iOS 16 SDK |
+| Xcode | 16.1+ | Library-wide minimum (React Native 0.81+ requires it) |
 | CocoaPods | 1.13+ | Or use `bundler` to manage the version |
 | iOS Deployment Target | 16.0+ | Set in both Podfile and Xcode project |
 | React Native | 0.77+ | New Architecture (TurboModules) required |

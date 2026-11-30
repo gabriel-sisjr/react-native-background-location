@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.2.0] - Unreleased
+## [1.2.0] - 2026-11-29
 
 > **Expo support, opt-in motion activity and an Android toolchain fix.** `1.1.0` was only published as the `1.1.0-rc` pre-release (`beta` dist-tag) and never as a final release, so `1.2.0` is the first stable release with its content: the Expo config plugin and the `1.0.1` Android fix for AGP 9 (see the `1.1.0` and `1.0.1` entries below). It also changes how the Android build picks its toolchain: the library no longer pins the Android Gradle plugin (AGP) or the Kotlin Gradle plugin, selects a KSP version that matches the app's Kotlin and AGP, and moves to Room 2.8.5, so it builds with the React Native 0.77 to 0.88 toolchains (Kotlin 2.0.21 to 2.2.10, AGP 8.7 to 9.2), including AGP 9 with built-in Kotlin and the Expo SDK 58 toolchain. **The `react-native` peer range rises to `>=0.77.0`** (see Changed).
 >
@@ -162,7 +162,7 @@ Thanks to [@gabrieldonadel](https://github.com/gabrieldonadel) for the AGP 9 fix
 
 ## [0.17.0] - 2026-05-24
 
-> ⚠️ **Behavioral change (iOS default activity type):** apps relying on the previous `.automotiveNavigation` default may observe pause/auto-resume timing differences. See the [Migrating from v0.16.0 to v0.17.0](https://gabriel-sisjr.github.io/react-native-background-location/docs/migration/v0-17-0) section in the DOCS. No API or type changes.
+> ⚠️ **Behavioral change (iOS default activity type):** apps relying on the previous `.automotiveNavigation` default may observe pause/auto-resume timing differences. See the [Migrating from v0.16.0 to v0.17.0](https://github.com/gabriel-sisjr/react-native-background-location/blob/b977adbdafa58a10ae4d6d21a5267cf8abdb6e39/website/docs/migration/v0-17-0.md) section in the DOCS. No API or type changes.
 
 ### Added
 

@@ -31,6 +31,12 @@ If you want to use Android Studio or Xcode to edit the native code, you can open
 
 To edit the Java or Kotlin files, open `example/android` in Android studio and find the source files at `@gabriel-sisjr/react-native-background-location` under `Android`.
 
+`android/build.gradle` adds no Android Gradle plugin or Kotlin Gradle plugin; `example/android` provides both, and the library selects KSP from them. `example/android/gradle.properties` sets `BackgroundLocation_exportRoomSchemas=true`, so KSP writes the Room schemas into `android/schemas`; commit any schema file a change produces. After changing `android/build.gradle`, also build the library with the other supported toolchains (see [`ci/android-compat/README.md`](./ci/android-compat/README.md)):
+
+```sh
+GRADLE=/path/to/gradle-9.4.1/bin/gradle ./scripts/run-android-compat.sh rn088-builtin-on
+```
+
 You can use various commands from the root directory to work with the project.
 
 To start the packager:
@@ -259,4 +265,4 @@ yarn workspace example-expo prebuild:ios
 
 The native builds run on Expo SDK 54 only (the SDK `example-expo` uses); SDK 55 to 58 are verified up to the prebuild.
 
-Outside the Expo checks, the `android unit tests` job runs `yarn test:android` with assertions on the JUnit results, the library manifest and the Room schema export, and `build-ios` runs `yarn test:ios` and asserts that the bare example compiles without the motion activity code.
+Outside the Expo checks, the `android unit tests` job runs `yarn test:android` with assertions on the JUnit results, the library manifest and the Room schema export, `build-ios` runs `yarn test:ios` and asserts that the bare example compiles without the motion activity code, and the `android compat (<case>)` jobs build the library with four toolchains (`scripts/run-android-compat.sh <case>`, see `ci/android-compat/README.md`).

@@ -36,6 +36,7 @@ A TurboModule for the React Native New Architecture. Drives a foreground service
 | Requirement     | Version                                                     |
 | --------------- | ----------------------------------------------------------- |
 | React Native    | >=0.77 (New Architecture required)                          |
+| React           | >=18.2.0                                                    |
 | iOS             | >=16.0                                                      |
 | Android minSdk  | 24                                                          |
 | Android Kotlin  | 2.0+ (from the app's toolchain)                             |

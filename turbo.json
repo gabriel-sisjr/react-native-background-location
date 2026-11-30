@@ -36,14 +36,21 @@
       ],
       "inputs": [
         "package.json",
-        "*.podspec",
-        "ios",
         "src/*.ts",
         "src/*.tsx",
-        "example/package.json",
-        "example/ios",
-        "!example/ios/build",
-        "!example/ios/Pods"
+        "ios/**",
+        "!ios/Pods/**",
+        "!ios/build/**",
+        "!ios/.xcode.env.local",
+        "!ios/*.xcodeproj/project.xcworkspace/**",
+        "!ios/**/xcuserdata/**",
+        "!ios/**/.DS_Store",
+        "$TURBO_ROOT$/package.json",
+        "$TURBO_ROOT$/*.podspec",
+        "$TURBO_ROOT$/ios/**",
+        "!$TURBO_ROOT$/ios/**/.DS_Store",
+        "$TURBO_ROOT$/src/*.ts",
+        "$TURBO_ROOT$/src/*.tsx"
       ],
       "outputs": []
     },

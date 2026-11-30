@@ -209,6 +209,13 @@ yarn test
 
 `yarn test` runs two Jest projects: `lib` (the library, `src/__tests__/`) and `plugin` (the Expo config plugin, `plugin/src/__tests__/`). Add `--selectProjects lib` or `--selectProjects plugin` to run only one of them. See the [Testing Guide](./testing.md) for the details.
 
+The native unit tests run outside Jest:
+
+```sh
+yarn test:android   # Kotlin unit tests of the library module; needs JDK 17 and the Android SDK
+yarn test:ios       # Swift motion unit tests; needs macOS with the Xcode command line tools
+```
+
 > **Important:** When making changes that affect both platforms, test on both Android and iOS before submitting a pull request. Platform-specific behavior differences should be documented with `> **iOS:**` / `> **Android:**` callouts in the documentation.
 
 ---
@@ -228,7 +235,7 @@ Mermaid is enabled via `@docusaurus/theme-mermaid`. Use ```` ```mermaid ```` cod
 yarn workspace website validate:mermaid
 ```
 
-The validator also runs automatically during `yarn workspace website build` (prebuild lifecycle), so broken diagrams fail the docs build.
+The `build` script runs the validator first (`yarn validate:mermaid && docusaurus build`), so broken diagrams fail the docs build.
 
 ---
 
@@ -288,6 +295,8 @@ The `package.json` file contains various scripts for common tasks:
 | `yarn typecheck:plugin:tests` | Type-check the Expo config plugin together with its tests |
 | `yarn lint` | Lint files with ESLint |
 | `yarn test` | Run unit tests with Jest (the `lib` and `plugin` projects) |
+| `yarn test:android` | Run the Kotlin unit tests of the library module (needs JDK 17 and the Android SDK) |
+| `yarn test:ios` | Compile and run the Swift motion unit tests (needs macOS with the Xcode command line tools) |
 | `yarn prepare` | Build the Expo config plugin (`tsc --project plugin/tsconfig.json`), then the library (react-native-builder-bob) |
 | `yarn build:plugin` | Compile only the Expo config plugin into `plugin/build/` |
 | `yarn watch:plugin` | Recompile the Expo config plugin on every change |
