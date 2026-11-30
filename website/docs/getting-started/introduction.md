@@ -64,7 +64,7 @@ keywords:
 | React | >= 18.2.0 |
 | New Architecture (TurboModules) | Required |
 | Node.js | 18+ |
-| Xcode (iOS) | 15+ |
+| Xcode (iOS) | 16.1+ |
 | CocoaPods (iOS) | 1.13+ |
 | Android minSdkVersion | 24 |
 | Kotlin (Android) | 2.0+, from the app's toolchain (see [Compatibility](./installation.md#compatibility)) |
