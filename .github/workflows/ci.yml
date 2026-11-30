@@ -392,6 +392,28 @@ jobs:
       TURBO_CACHE_DIR: .turbo/ios
       RCT_USE_RN_DEP: 1
       RCT_USE_PREBUILT_RNCORE: 1
+      # Only the bare example has a build:ios script. An unfiltered
+      # `turbo run build:ios` also lists example-expo#build:ios and
+      # website#build:ios (command <NONEXISTENT>, always MISS), so both turbo
+      # calls below are filtered and read this task by its taskId.
+      IOS_TURBO_PACKAGE: react-native-background-location-example
+      # Prints "<HIT|MISS> <hash>" for one task of a turbo --dry=json output or
+      # --summarize run summary (args: <json file> <taskId>). Fails, instead of
+      # reporting a silent MISS, when the task is missing, has no script or
+      # has an unexpected cache status.
+      TURBO_TASK_STATUS_JS: |
+        const [file, taskId] = process.argv.slice(1);
+        const fail = (msg) => { console.error(`::error::${msg}`); process.exit(1); };
+        const tasks = JSON.parse(require('fs').readFileSync(file, 'utf8')).tasks || [];
+        const found = tasks.filter((t) => t.taskId === taskId);
+        if (found.length !== 1) {
+          fail(`expected one ${taskId} task in ${file}, found ${found.length} (tasks: ${tasks.map((t) => t.taskId).join(', ') || 'none'})`);
+        }
+        const [task] = found;
+        if (task.command === '<NONEXISTENT>') fail(`${taskId} has no build:ios script`);
+        const status = task.cache && task.cache.status;
+        if (status !== 'HIT' && status !== 'MISS') fail(`${taskId}: unexpected cache status ${JSON.stringify(status)}`);
+        console.log(`${status} ${task.hash}`);
 
     steps:
       - name: Checkout
@@ -406,20 +428,36 @@ jobs:
       - name: Run iOS motion unit tests
         run: yarn test:ios
 
+      # actions/cache does not save after an exact primary-key hit, so a key
+      # that only changes with yarn.lock would freeze .turbo/ios at its first
+      # save and new task hashes would never be stored. The commit suffix
+      # saves every run (the entries are only turbo logs and metadata,
+      # outputs: []); the prefixes restore the newest earlier one.
       - name: Cache turborepo for iOS
         uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
           path: ${{ env.TURBO_CACHE_DIR }}
-          key: ${{ runner.os }}-turborepo-ios-${{ hashFiles('yarn.lock') }}
+          key: ${{ runner.os }}-turborepo-ios-${{ hashFiles('yarn.lock') }}-${{ github.sha }}
           restore-keys: |
+            ${{ runner.os }}-turborepo-ios-${{ hashFiles('yarn.lock') }}-
             ${{ runner.os }}-turborepo-ios-
 
+      # Runs before pod install, so the build:ios inputs in turbo.json exclude
+      # everything pod install and Xcode generate (Pods/, build/,
+      # .xcode.env.local, xcuserdata, the xcodeproj's own workspace); otherwise
+      # this hash never matches the one stored after a real build.
       - name: Check turborepo cache for iOS
+        id: turbo-ios-check
         run: |
-          TURBO_CACHE_STATUS=$(node -p "($(yarn turbo run build:ios --cache-dir="${{ env.TURBO_CACHE_DIR }}" --dry=json)).tasks.find(t => t.task === 'build:ios').cache.status")
-
-          if [[ $TURBO_CACHE_STATUS == "HIT" ]]; then
-            echo "turbo_cache_hit=1" >> $GITHUB_ENV
+          set -euo pipefail
+          dry="$RUNNER_TEMP/turbo-ios-dry.json"
+          yarn turbo run build:ios --filter="$IOS_TURBO_PACKAGE" --cache-dir="$TURBO_CACHE_DIR" --dry=json > "$dry"
+          result=$(node -e "$TURBO_TASK_STATUS_JS" "$dry" "$IOS_TURBO_PACKAGE#build:ios")
+          read -r status hash <<< "$result"
+          echo "$IOS_TURBO_PACKAGE#build:ios before pod install: $status (hash $hash)"
+          echo "hash=$hash" >> "$GITHUB_OUTPUT"
+          if [[ $status == HIT ]]; then
+            echo "turbo_cache_hit=1" >> "$GITHUB_ENV"
           fi
 
       - name: Use appropriate Xcode version
@@ -452,13 +490,37 @@ jobs:
         if: env.turbo_cache_hit != 1 && steps.cocoapods-cache.outputs.cache-hit != 'true'
         run: bash scripts/assert-ios-motion-compile.sh off example/ios
 
+      # Reports what turbo actually did (output `replayed`) from the run
+      # summary, because the hash checked before pod install can differ from
+      # the one computed here if pod install rewrites a hashed input.
       - name: Build example for iOS
+        id: build-example-ios
+        env:
+          CHECK_HASH: ${{ steps.turbo-ios-check.outputs.hash }}
         run: |
-          yarn turbo run build:ios --cache-dir="${{ env.TURBO_CACHE_DIR }}"
+          set -euo pipefail
+          rm -rf .turbo/runs
+          yarn turbo run build:ios --filter="$IOS_TURBO_PACKAGE" --cache-dir="$TURBO_CACHE_DIR" --summarize
+          shopt -s nullglob
+          summaries=(.turbo/runs/*.json)
+          if (( ${#summaries[@]} != 1 )); then
+            echo "::error::expected one turbo run summary in .turbo/runs, found ${#summaries[@]}"
+            exit 1
+          fi
+          result=$(node -e "$TURBO_TASK_STATUS_JS" "${summaries[0]}" "$IOS_TURBO_PACKAGE#build:ios")
+          read -r status hash <<< "$result"
+          if [[ $status == HIT ]]; then replayed=true; else replayed=false; fi
+          echo "$IOS_TURBO_PACKAGE#build:ios: $status (hash $hash), replayed from cache: $replayed"
+          echo "replayed=$replayed" >> "$GITHUB_OUTPUT"
+          if [[ $hash != "$CHECK_HASH" ]]; then
+            echo "::warning::build:ios hash changed across pod install ($CHECK_HASH -> $hash): a hashed input is generated or rewritten by pod install, so the cache check can never skip Xcode setup and pod install. Exclude it from the build:ios inputs in turbo.json."
+          fi
 
-      # Only after a real build: a turbo cache hit leaves no binary to inspect.
+      # Runs after every real xcodebuild. Keyed on what the build step did,
+      # not on the earlier cache check: only a confirmed replay (no xcodebuild,
+      # so no binary) skips it.
       - name: Assert the library binary references no CoreMotion class
-        if: env.turbo_cache_hit != 1
+        if: steps.build-example-ios.outputs.replayed != 'true'
         run: bash scripts/assert-ios-motion-compile.sh off example/ios --binary
 
   # ---------------------------------------------------------------------------
