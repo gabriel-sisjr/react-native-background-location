@@ -14,17 +14,42 @@
     },
     "build:android": {
       "env": ["ANDROID_HOME", "ORG_GRADLE_PROJECT_newArchEnabled"],
+      // Paths are relative to the example package; $TURBO_ROOT$ is the
+      // library. Explicit globs also hash gitignored files, so everything
+      // Gradle, the IDE or the OS writes is excluded by name.
       "inputs": [
         "package.json",
-        "android",
-        "!android/build",
-        "src/*.ts",
-        "src/*.tsx",
-        "example/package.json",
-        "example/android",
-        "!example/android/.gradle",
-        "!example/android/build",
-        "!example/android/app/build"
+        // Autolinking (react-native config) reads it.
+        "react-native.config.js",
+        "android/**",
+        // Gradle/Kotlin daemon state, build and CMake output, SDK path, IDE files.
+        "!android/.gradle/**",
+        "!android/.kotlin/**",
+        "!android/.idea/**",
+        "!android/**/build/**",
+        "!android/**/.cxx/**",
+        "!android/local.properties",
+        "!android/**/*.iml",
+        "!android/**/.DS_Store",
+        // Codegen spec, codegenConfig and the version the build reads.
+        "$TURBO_ROOT$/package.json",
+        "$TURBO_ROOT$/src/*.ts",
+        "$TURBO_ROOT$/src/*.tsx",
+        // Library Gradle files, manifest, Kotlin sources and Room schemas.
+        "$TURBO_ROOT$/android/**",
+        "!$TURBO_ROOT$/android/.gradle/**",
+        "!$TURBO_ROOT$/android/.kotlin/**",
+        "!$TURBO_ROOT$/android/.idea/**",
+        "!$TURBO_ROOT$/android/build/**",
+        "!$TURBO_ROOT$/android/.cxx/**",
+        "!$TURBO_ROOT$/android/local.properties",
+        "!$TURBO_ROOT$/android/**/*.iml",
+        "!$TURBO_ROOT$/android/**/.DS_Store",
+        // Generated from the hashed src spec by bob/codegen.
+        "!$TURBO_ROOT$/android/generated/**",
+        // Unit tests: app:bundleDebug never compiles them.
+        "!$TURBO_ROOT$/android/src/test/**",
+        "!$TURBO_ROOT$/android/src/androidTest/**"
       ],
       "outputs": []
     },
@@ -34,11 +59,29 @@
         "RCT_USE_RN_DEP",
         "RCT_USE_PREBUILT_RNCORE"
       ],
+      // Hashed before pod install (cache check) and after it (real run); both
+      // hashes must match. Files pod install or Xcode generate, or derive only
+      // from other hashed inputs, are excluded; a real input that pod install
+      // rewrites (e.g. the app PrivacyInfo.xcprivacy) stays hashed and must be
+      // committed in its post-install form. Explicit globs also hash gitignored
+      // files.
       "inputs": [
         "package.json",
+        // Read by autolinking (use_native_modules!) during pod install.
+        "react-native.config.js",
+        // Pin the CocoaPods version CI runs through bundle exec.
+        "Gemfile",
+        "Gemfile.lock",
+        ".bundle/config",
         "src/*.ts",
         "src/*.tsx",
         "ios/**",
+        // Rewritten by every pod install from the Podfile, the hashed podspecs,
+        // node_modules (external dependency hash) and the RCT_* env; the
+        // committed copy can be stale and the build only compares it with
+        // Pods/Manifest.lock, written by the same install.
+        "!ios/Podfile.lock",
+        // Written by pod install, codegen and Xcode.
         "!ios/Pods/**",
         "!ios/build/**",
         "!ios/.xcode.env.local",
@@ -49,6 +92,9 @@
         "$TURBO_ROOT$/*.podspec",
         "$TURBO_ROOT$/ios/**",
         "!$TURBO_ROOT$/ios/**/.DS_Store",
+        // Generated from the hashed src spec by bob/codegen.
+        "!$TURBO_ROOT$/ios/generated/**",
+        "!$TURBO_ROOT$/ios/build/**",
         "$TURBO_ROOT$/src/*.ts",
         "$TURBO_ROOT$/src/*.tsx"
       ],
