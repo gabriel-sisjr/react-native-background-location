@@ -319,6 +319,12 @@ jobs:
 
     env:
       TURBO_CACHE_DIR: .turbo/android
+      # Only the bare example has a build:android script. An unfiltered
+      # `turbo run build:android` also lists example-expo#build:android and
+      # website#build:android (command <NONEXISTENT>, always MISS), so both
+      # turbo calls below are filtered and read this task by its taskId
+      # through scripts/turbo-task-status.mjs, which fails on a missing task.
+      EXAMPLE_PACKAGE: react-native-background-location-example
 
     steps:
       - name: Checkout
@@ -327,20 +333,27 @@ jobs:
       - name: Setup
         uses: ./.github/actions/setup
 
+      # Same key scheme as build-ios: the commit suffix saves every run, the
+      # prefixes restore the newest earlier one.
       - name: Cache turborepo for Android
         uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
           path: ${{ env.TURBO_CACHE_DIR }}
-          key: ${{ runner.os }}-turborepo-android-${{ hashFiles('yarn.lock') }}
+          key: ${{ runner.os }}-turborepo-android-${{ hashFiles('yarn.lock') }}-${{ github.sha }}
           restore-keys: |
+            ${{ runner.os }}-turborepo-android-${{ hashFiles('yarn.lock') }}-
             ${{ runner.os }}-turborepo-android-
 
       - name: Check turborepo cache for Android
         run: |
-          TURBO_CACHE_STATUS=$(node -p "($(yarn turbo run build:android --cache-dir="${{ env.TURBO_CACHE_DIR }}" --dry=json)).tasks.find(t => t.task === 'build:android').cache.status")
-
-          if [[ $TURBO_CACHE_STATUS == "HIT" ]]; then
-            echo "turbo_cache_hit=1" >> $GITHUB_ENV
+          set -euo pipefail
+          dry="$RUNNER_TEMP/turbo-android-dry.json"
+          yarn turbo run build:android --filter="$EXAMPLE_PACKAGE" --cache-dir="$TURBO_CACHE_DIR" --dry=json > "$dry"
+          result=$(node scripts/turbo-task-status.mjs status "$dry" "$EXAMPLE_PACKAGE#build:android")
+          read -r status hash <<< "$result"
+          echo "$EXAMPLE_PACKAGE#build:android before the toolchain setup: $status (hash $hash)"
+          if [[ $status == HIT ]]; then
+            echo "turbo_cache_hit=1" >> "$GITHUB_ENV"
           fi
 
       - name: Install JDK
@@ -366,11 +379,25 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-gradle-
 
+      # Reports what turbo actually did (output `replayed`) from the run
+      # summary, and diffs its hash inputs against the cache check: nothing
+      # between the two may change a hashed input, so a warning names the
+      # input that makes the check unreliable.
       - name: Build example for Android
+        id: build-example-android
         env:
           JAVA_OPTS: "-XX:MaxHeapSize=6g"
         run: |
-          yarn turbo run build:android --cache-dir="${{ env.TURBO_CACHE_DIR }}"
+          set -euo pipefail
+          task="$EXAMPLE_PACKAGE#build:android"
+          rm -rf .turbo/runs
+          yarn turbo run build:android --filter="$EXAMPLE_PACKAGE" --cache-dir="$TURBO_CACHE_DIR" --summarize
+          result=$(node scripts/turbo-task-status.mjs status .turbo/runs "$task")
+          read -r status hash <<< "$result"
+          if [[ $status == HIT ]]; then replayed=true; else replayed=false; fi
+          echo "$task: $status (hash $hash), replayed from cache: $replayed"
+          echo "replayed=$replayed" >> "$GITHUB_OUTPUT"
+          node scripts/turbo-task-status.mjs diff "$RUNNER_TEMP/turbo-android-dry.json" .turbo/runs "$task"
 
   build-ios:
     runs-on: macos-latest
@@ -395,25 +422,10 @@ jobs:
       # Only the bare example has a build:ios script. An unfiltered
       # `turbo run build:ios` also lists example-expo#build:ios and
       # website#build:ios (command <NONEXISTENT>, always MISS), so both turbo
-      # calls below are filtered and read this task by its taskId.
-      IOS_TURBO_PACKAGE: react-native-background-location-example
-      # Prints "<HIT|MISS> <hash>" for one task of a turbo --dry=json output or
-      # --summarize run summary (args: <json file> <taskId>). Fails, instead of
-      # reporting a silent MISS, when the task is missing, has no script or
-      # has an unexpected cache status.
-      TURBO_TASK_STATUS_JS: |
-        const [file, taskId] = process.argv.slice(1);
-        const fail = (msg) => { console.error(`::error::${msg}`); process.exit(1); };
-        const tasks = JSON.parse(require('fs').readFileSync(file, 'utf8')).tasks || [];
-        const found = tasks.filter((t) => t.taskId === taskId);
-        if (found.length !== 1) {
-          fail(`expected one ${taskId} task in ${file}, found ${found.length} (tasks: ${tasks.map((t) => t.taskId).join(', ') || 'none'})`);
-        }
-        const [task] = found;
-        if (task.command === '<NONEXISTENT>') fail(`${taskId} has no build:ios script`);
-        const status = task.cache && task.cache.status;
-        if (status !== 'HIT' && status !== 'MISS') fail(`${taskId}: unexpected cache status ${JSON.stringify(status)}`);
-        console.log(`${status} ${task.hash}`);
+      # calls below are filtered and read this task by its taskId through
+      # scripts/turbo-task-status.mjs, which fails on a missing task, a task
+      # without a script or an unexpected cache status (never a silent MISS).
+      EXAMPLE_PACKAGE: react-native-background-location-example
 
     steps:
       - name: Checkout
@@ -443,19 +455,21 @@ jobs:
             ${{ runner.os }}-turborepo-ios-
 
       # Runs before pod install, so the build:ios inputs in turbo.json exclude
-      # everything pod install and Xcode generate (Pods/, build/,
-      # .xcode.env.local, xcuserdata, the xcodeproj's own workspace); otherwise
-      # this hash never matches the one stored after a real build.
+      # what pod install and Xcode generate or derive from other hashed inputs
+      # (Podfile.lock, Pods/, build/, .xcode.env.local, xcuserdata, the
+      # xcodeproj's own workspace); otherwise this hash never matches the one
+      # stored after a real build. A real input that pod install rewrites stays
+      # hashed and has to be committed in its post-install form. The build step
+      # diffs both hashes and names any culprit.
       - name: Check turborepo cache for iOS
         id: turbo-ios-check
         run: |
           set -euo pipefail
           dry="$RUNNER_TEMP/turbo-ios-dry.json"
-          yarn turbo run build:ios --filter="$IOS_TURBO_PACKAGE" --cache-dir="$TURBO_CACHE_DIR" --dry=json > "$dry"
-          result=$(node -e "$TURBO_TASK_STATUS_JS" "$dry" "$IOS_TURBO_PACKAGE#build:ios")
+          yarn turbo run build:ios --filter="$EXAMPLE_PACKAGE" --cache-dir="$TURBO_CACHE_DIR" --dry=json > "$dry"
+          result=$(node scripts/turbo-task-status.mjs status "$dry" "$EXAMPLE_PACKAGE#build:ios")
           read -r status hash <<< "$result"
-          echo "$IOS_TURBO_PACKAGE#build:ios before pod install: $status (hash $hash)"
-          echo "hash=$hash" >> "$GITHUB_OUTPUT"
+          echo "$EXAMPLE_PACKAGE#build:ios before pod install: $status (hash $hash)"
           if [[ $status == HIT ]]; then
             echo "turbo_cache_hit=1" >> "$GITHUB_ENV"
           fi
@@ -491,30 +505,24 @@ jobs:
         run: bash scripts/assert-ios-motion-compile.sh off example/ios
 
       # Reports what turbo actually did (output `replayed`) from the run
-      # summary, because the hash checked before pod install can differ from
-      # the one computed here if pod install rewrites a hashed input.
+      # summary, and diffs its hash inputs against the cache check. A warning
+      # means pod install (or a setup step) changed a hashed input, so the
+      # check can never skip Xcode setup and pod install; it lists every
+      # changed input file, env entry (name and hash only), global input and
+      # upstream hash, so this log alone names the culprit.
       - name: Build example for iOS
         id: build-example-ios
-        env:
-          CHECK_HASH: ${{ steps.turbo-ios-check.outputs.hash }}
         run: |
           set -euo pipefail
+          task="$EXAMPLE_PACKAGE#build:ios"
           rm -rf .turbo/runs
-          yarn turbo run build:ios --filter="$IOS_TURBO_PACKAGE" --cache-dir="$TURBO_CACHE_DIR" --summarize
-          shopt -s nullglob
-          summaries=(.turbo/runs/*.json)
-          if (( ${#summaries[@]} != 1 )); then
-            echo "::error::expected one turbo run summary in .turbo/runs, found ${#summaries[@]}"
-            exit 1
-          fi
-          result=$(node -e "$TURBO_TASK_STATUS_JS" "${summaries[0]}" "$IOS_TURBO_PACKAGE#build:ios")
+          yarn turbo run build:ios --filter="$EXAMPLE_PACKAGE" --cache-dir="$TURBO_CACHE_DIR" --summarize
+          result=$(node scripts/turbo-task-status.mjs status .turbo/runs "$task")
           read -r status hash <<< "$result"
           if [[ $status == HIT ]]; then replayed=true; else replayed=false; fi
-          echo "$IOS_TURBO_PACKAGE#build:ios: $status (hash $hash), replayed from cache: $replayed"
+          echo "$task: $status (hash $hash), replayed from cache: $replayed"
           echo "replayed=$replayed" >> "$GITHUB_OUTPUT"
-          if [[ $hash != "$CHECK_HASH" ]]; then
-            echo "::warning::build:ios hash changed across pod install ($CHECK_HASH -> $hash): a hashed input is generated or rewritten by pod install, so the cache check can never skip Xcode setup and pod install. Exclude it from the build:ios inputs in turbo.json."
-          fi
+          node scripts/turbo-task-status.mjs diff "$RUNNER_TEMP/turbo-ios-dry.json" .turbo/runs "$task"
 
       # Runs after every real xcodebuild. Keyed on what the build step did,
       # not on the earlier cache check: only a confirmed replay (no xcodebuild,
