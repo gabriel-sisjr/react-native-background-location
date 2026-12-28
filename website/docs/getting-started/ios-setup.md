@@ -23,10 +23,10 @@ Complete setup guide for configuring `@gabriel-sisjr/react-native-background-loc
 
 | Requirement | Minimum Version | Notes |
 |---|---|---|
-| Xcode | 14.0+ | Required for Swift 5.7+ and iOS 16 SDK |
+| Xcode | 16.1+ | Library-wide minimum (React Native 0.81+ requires it) |
 | CocoaPods | 1.13+ | Or use `bundler` to manage the version |
 | iOS Deployment Target | 16.0+ | Set in both Podfile and Xcode project |
-| React Native | 0.76+ | New Architecture (TurboModules) required |
+| React Native | 0.77+ | New Architecture (TurboModules) required |
 | Node.js | 18+ | For Metro bundler |
 
 ## Step 1: Install CocoaPods Dependencies
@@ -107,6 +107,8 @@ complete and accurate trip records for fleet management.</string>
 CoreLocation framework.</string>
 ```
 
+> Using Expo? The [Expo config plugin](../guides/expo-config-plugin.md) handles the `Info.plist` usage strings and the `UIBackgroundModes` entry automatically and raises the iOS deployment target to 16.0.
+
 ## Step 3: Enable Background Modes in Xcode
 
 1. Open your `.xcworkspace` file in Xcode (not `.xcodeproj`)
@@ -133,10 +135,11 @@ The library includes a `PrivacyInfo.xcprivacy` file that is automatically bundle
 
 - **Precise Location** (`NSPrivacyCollectedDataTypePreciseLocation`) -- collected for app functionality
 - **Coarse Location** (`NSPrivacyCollectedDataTypeCoarseLocation`) -- collected for app functionality
+- **UserDefaults** (`NSPrivacyAccessedAPICategoryUserDefaults`, reason `CA92.1`) -- the library keeps its crash-recovery state (stop token and restart counter) and the geofence notification settings in the app's own `UserDefaults`; nothing is shared with other apps or an App Group
 - No tracking domains
 - No tracking
 
-You do **not** need to add a separate privacy manifest for the library. However, your **app-level** `PrivacyInfo.xcprivacy` must also declare location data collection for App Store submissions targeting iOS 17+.
+You do **not** need to add a separate privacy manifest for the library. However, your **app-level** `PrivacyInfo.xcprivacy` must also declare location data collection for App Store submissions targeting iOS 17+. See [App Store Compliance](../production/app-store-compliance.md#library-level-manifest) for the full manifest and for apps on React Native 0.73.0 to 0.73.8 or 0.74.0, which predate React Native's privacy aggregation.
 
 ## Step 5: Notification Permission
 
@@ -147,6 +150,52 @@ Notification permission is separate from location permission:
 - Notification denial does **not** block tracking or geofence detection
 - Only visual notification display is affected (e.g., geofence transition alerts)
 - iOS shows the notification permission dialog **once**. If the user denies, they must re-enable it in Settings
+
+## Optional: Motion Activity (CoreMotion)
+
+Skip this section unless you enable the opt-in `motionActivity` tracking option. On iOS, motion activity is a compile-time opt-in: by default the library compiles no CoreMotion code into your app and does not link the `CoreMotion` framework.
+
+### Podfile Flag
+
+Set the flag in `ios/Podfile` **before the first `target`**, so it is already defined when CocoaPods reads the library's podspec:
+
+```ruby
+$BackgroundLocationMotionActivity = true
+
+target 'YourApp' do
+  # ...
+end
+```
+
+Then reinstall the pods:
+
+```bash
+cd ios && pod install && cd ..
+```
+
+With the flag set, the podspec links the `CoreMotion` framework and adds the Swift compiler flag `-DBACKGROUND_LOCATION_MOTION`, which turns on the library's motion activity code at compile time.
+
+### Motion Usage Description
+
+With the flag on, add `NSMotionUsageDescription` to `Info.plist`. iOS shows this text in the Motion & Fitness permission prompt:
+
+```xml
+<key>NSMotionUsageDescription</key>
+<string>We use motion activity to detect when you are stationary or driving.</string>
+```
+
+If the key is missing or blank, a trip started with `motionActivity` emits a `MOTION_ACTIVITY_UNAVAILABLE` warning and tracking continues at full accuracy. Request the permission itself at runtime with `requestMotionPermission()` while the app is in the foreground (see [Permissions](./permissions.md#motion-activity-permission-optional)).
+
+### Without the Flag
+
+- No CoreMotion code is compiled or linked, and your app does not need `NSMotionUsageDescription` because of this library.
+- If your JavaScript enables `motionActivity` anyway, tracking starts at full accuracy with a `MOTION_ACTIVITY_UNAVAILABLE` warning saying that motion activity is not compiled into this app, and `checkMotionPermission()` / `requestMotionPermission()` resolve `UNAVAILABLE`.
+
+> Using Expo? Add the `motionActivity` prop of the [Expo config plugin](../guides/expo-config-plugin.md#motionactivity) instead. It sets the Podfile flag and `NSMotionUsageDescription` for you.
+
+The library's `PrivacyInfo.xcprivacy` is unchanged by this option: CoreMotion has no required-reason API category, and the library never transmits motion data. If your app uploads or shares motion-derived data, declare that yourself in your App Store privacy details and your app's privacy manifest (for example, as Fitness data).
+
+See the [Motion Activity guide](../guides/motion-activity.md#ios-setup) for how detection works on iOS.
 
 ## iOS Platform Behavior
 
@@ -220,6 +269,10 @@ pod install
 cd ..
 ```
 
+### Pods Project Damaged After Upgrading
+
+If Xcode reports that the `Pods` project is damaged after you upgrade the library and run `pod install`, and your Podfile has a `post_install` hook that adds objects to the Pods project (for example MapLibre's), see [Xcode reports that the Pods project is damaged after upgrading](../troubleshooting.md#xcode-reports-that-the-pods-project-is-damaged-after-upgrading).
+
 ### Core Data Model Not Found
 
 **Symptom:** App crashes with "Failed to load Core Data model 'BackgroundLocationModel'"
@@ -266,6 +319,7 @@ After setup, verify the following:
 - [ ] Location updates arrive when tracking starts
 - [ ] Blue status bar indicator appears during background tracking
 - [ ] App continues to receive location updates when backgrounded (with Always permission)
+- [ ] If you use motion activity: the `Podfile` sets `$BackgroundLocationMotionActivity = true` before the first `target`, and `Info.plist` contains `NSMotionUsageDescription`
 
 ## Next Steps
 

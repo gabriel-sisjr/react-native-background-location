@@ -26,6 +26,8 @@ const sidebars: SidebarsConfig = {
         'guides/permission-handling',
         'guides/crash-recovery',
         'guides/battery-optimization',
+        'guides/motion-activity',
+        'guides/expo-config-plugin',
       ],
     },
     {
@@ -44,6 +46,7 @@ const sidebars: SidebarsConfig = {
             'api-reference/hooks/useLocationPermissions',
             'api-reference/hooks/useGeofencing',
             'api-reference/hooks/useGeofenceEvents',
+            'api-reference/hooks/useMotionActivity',
           ],
         },
         'api-reference/types',
@@ -70,15 +73,6 @@ const sidebars: SidebarsConfig = {
         'architecture/data-flow',
         'architecture/android-native',
         'architecture/ios-native',
-      ],
-    },
-    {
-      type: 'category',
-      label: 'Migration',
-      items: [
-        'migration/v0-17-0',
-        'migration/v0-14-0',
-        'migration/v0-12-0',
       ],
     },
     {

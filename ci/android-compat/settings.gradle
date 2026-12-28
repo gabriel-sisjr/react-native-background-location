@@ -1,0 +1,8 @@
+// Minimal React Native style consumer root around the real library module.
+// Driven by scripts/run-android-compat.sh; see README.md.
+rootProject.name = 'android-compat'
+
+include ':lib'
+// The library under test: the repository's android/ directory, unless
+// -Pcompat.libDir points somewhere else (a scratch copy, for example).
+project(':lib').projectDir = file(providers.gradleProperty('compat.libDir').getOrElse('../../android'))

@@ -43,13 +43,14 @@ example/
   src/
     App.tsx           # Main app with tracking controls and live map
   android/            # Android-specific configuration
-  ios/                # iOS configuration (stub)
+  ios/                # iOS project (CocoaPods)
 ```
 
 ## Requirements
 
 - Android device or emulator (API 24+)
 - Google Play Services installed on the device
+- iOS 16.0+ simulator or device
 - Location services enabled
 
 ## See Also

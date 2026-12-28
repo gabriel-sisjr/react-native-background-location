@@ -11,6 +11,12 @@ on:
   merge_group:
     types:
       - checks_requested
+  workflow_dispatch:
+
+# Least privilege, independent of the repository's default token setting: no job
+# here pushes, comments or publishes (Codecov uses its own token).
+permissions:
+  contents: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -33,6 +39,11 @@ jobs:
       - name: Typecheck files
         run: yarn typecheck
 
+      # plugin/tsconfig.json excludes **/__tests__/**, so the root typecheck and
+      # `yarn prepare` never look at the plugin tests. This one does (noEmit).
+      - name: Typecheck plugin sources and tests
+        run: yarn typecheck:plugin:tests
+
   test:
     runs-on: ubuntu-latest
 
@@ -42,6 +53,14 @@ jobs:
 
       - name: Setup
         uses: ./.github/actions/setup
+
+      # `yarn test` is plain `jest`; package.json `jest.projects` runs `lib` and
+      # `plugin` together. Fail loudly if the plugin project ever stops being
+      # collected (e.g. someone narrows the projects list).
+      - name: Assert the plugin test project is collected
+        run: |
+          yarn jest --listTests > "$RUNNER_TEMP/jest-tests.txt"
+          grep -q 'plugin/src/__tests__/' "$RUNNER_TEMP/jest-tests.txt"
 
       - name: Run unit tests
         run: yarn test --maxWorkers=2 --coverage
@@ -53,6 +72,213 @@ jobs:
           file: ./coverage/lcov.info
           flags: unittests
           fail_ci_if_error: false
+
+  # Kotlin unit tests of the library module (JVM, Robolectric included), run
+  # through the example's Gradle wrapper with the same `yarn test:android` as
+  # locally. Deliberately:
+  #   - no `needs:`, so a failure elsewhere never turns this job into "skipped";
+  #   - no turbo: a cache hit would replay the log and restore no JUnit XML;
+  #   - no Gradle build cache: the Room schema export is a side effect of the
+  #     KSP task, which a FROM-CACHE result would skip.
+  android-unit-tests:
+    name: android unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Setup
+        uses: ./.github/actions/setup
+
+      - name: Install JDK
+        uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+
+      - name: Finalize Android SDK
+        run: |
+          /bin/bash -c "yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null"
+
+      # Own key prefix, so the `-gradle-` restore key of build-android never
+      # picks up this smaller cache; the second restore key warms a cold key
+      # from build-android's cache (same paths, same wrapper).
+      - name: Cache Gradle
+        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          path: |
+            ~/.gradle/wrapper
+            ~/.gradle/caches
+          key: ${{ runner.os }}-android-unit-tests-gradle-${{ hashFiles('example/android/gradle/wrapper/gradle-wrapper.properties', 'android/build.gradle') }}
+          restore-keys: |
+            ${{ runner.os }}-android-unit-tests-gradle-
+            ${{ runner.os }}-gradle-
+
+      # Robolectric downloads its android-all-instrumented jar (about 150 MB)
+      # into ~/.m2 when the tests start, outside the Gradle caches above. Its
+      # own key leaves the Gradle cache keys of every job untouched.
+      - name: Cache Robolectric
+        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ${{ runner.os }}-robolectric-${{ hashFiles('android/build.gradle') }}
+          restore-keys: |
+            ${{ runner.os }}-robolectric-
+
+      # Apps opt in to activity recognition through their own manifest or the
+      # Expo plugin prop; the library manifest must never declare it. Keep this
+      # the step's only command: bash -e does not stop on a `!` command.
+      - name: Assert the library manifest declares no ACTIVITY_RECOGNITION
+        run: '! grep -q ACTIVITY_RECOGNITION android/src/main/AndroidManifest.xml'
+
+      - name: Run Kotlin unit tests
+        run: yarn test:android
+
+      # Gradle 8 exits 0 when no test runs at all, so the JUnit XML is the
+      # evidence: tests ran, none failed, and every listed class is present.
+      - name: Assert JUnit results
+        run: |
+          bash scripts/assert-junit-results.sh android/build/test-results/testDebugUnitTest \
+            MotionGateTest MotionClassifierTest MotionOptionsTest MotionPermissionsTest \
+            MotionPendingIntentsTest MotionSessionTest LocationDatabaseMigrationTest \
+            AlarmMotionTimersTest MotionActivityReceiverTest MotionPendingIntentsRoundTripTest \
+            LocationStorageTest
+
+      # The library exports Room schemas only when this property is true, so
+      # without it the next check would pass without exporting anything.
+      - name: Assert the example exports the Room schemas
+        run: grep -qx 'BackgroundLocation_exportRoomSchemas=true' example/android/gradle.properties
+
+      # KSP exports the Room schema into android/schemas on every library build
+      # with BackgroundLocation_exportRoomSchemas=true (example/android sets it);
+      # a modified or untracked file there means the committed schema is stale.
+      - name: Assert the Room schema export is committed
+        run: |
+          git status --porcelain -- android/schemas
+          test -z "$(git status --porcelain -- android/schemas)"
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: android-unit-test-reports
+          path: |
+            android/build/test-results/testDebugUnitTest/
+            android/build/reports/tests/testDebugUnitTest/
+          if-no-files-found: warn
+          retention-days: 14
+
+  # The library's android/ module built inside a minimal consumer root for each
+  # supported toolchain (ci/android-compat, see its README): AGP and KGP on the
+  # root classpath like the React Native app template, codegen from
+  # node_modules, a stand-in for the React Native Gradle plugin. Each case file
+  # in ci/android-compat/cases holds the versions and the expected KSP
+  # selection; scripts/run-android-compat.sh asserts it. Deliberately:
+  #   - no `needs:`, like android-unit-tests;
+  #   - no Gradle build cache: the KSP selection runs at configuration time and
+  #     the point is to compile the library with that KSP.
+  android-compat:
+    name: android compat (${{ matrix.case }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # rn077:              floor (RN 0.77, AGP 8.7.2, KGP 2.0.21) -> KSP 2.0.21-1.0.28
+        # rn088-builtin-off:  RN 0.88, AGP 9.2.1, built-in Kotlin off  -> KSP 2.3.14
+        # rn088-builtin-on:   RN 0.88, AGP 9.2.1 defaults (built-in on) -> KSP 2.3.14
+        # expo058-builtin-on: Expo 58 root (ext.kspVersion 2.2.10-2.0.2),
+        #                     built-in on -> overridden with KSP 2.3.14
+        case: [rn077, rn088-builtin-off, rn088-builtin-on, expo058-builtin-on]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      # node_modules provides React Native codegen for the TurboModule spec.
+      - name: Setup
+        uses: ./.github/actions/setup
+
+      - name: Read the case
+        id: case
+        env:
+          CASE: ${{ matrix.case }}
+        run: |
+          file="ci/android-compat/cases/$CASE.properties"
+          prop() { sed -n "s/^$1=//p" "$file" | tail -n 1; }
+          {
+            echo "gradle=$(prop compat.gradleVersion)"
+            if [[ " $(prop compat.tasks) " == *":testDebugUnitTest "* ]]; then
+              echo "unit-tests=true"
+            fi
+          } | tee -a "$GITHUB_OUTPUT"
+
+      - name: Install JDK
+        uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+
+      # The fixture has no wrapper: each case needs its own Gradle version.
+      # Caching stays with actions/cache below, like the other Android jobs.
+      - name: Install Gradle ${{ steps.case.outputs.gradle }}
+        uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          gradle-version: ${{ steps.case.outputs.gradle }}
+          cache-disabled: true
+          add-job-summary: on-failure
+
+      # AGP downloads a missing compile SDK platform (android-37 for the RN 0.88
+      # cases) once the licenses are accepted.
+      - name: Finalize Android SDK
+        run: |
+          /bin/bash -c "yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null"
+
+      # One key per case: the cases resolve different AGP, KSP and React Native
+      # artifacts, and never race for the same entry.
+      - name: Cache Gradle
+        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          path: ~/.gradle/caches
+          key: ${{ runner.os }}-android-compat-gradle-${{ matrix.case }}-${{ hashFiles('ci/android-compat/**', 'android/build.gradle') }}
+          restore-keys: |
+            ${{ runner.os }}-android-compat-gradle-${{ matrix.case }}-
+
+      # Same key as android-unit-tests: same Robolectric, same jars.
+      - name: Cache Robolectric
+        if: steps.case.outputs.unit-tests == 'true'
+        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          path: ~/.m2/repository/org/robolectric
+          key: ${{ runner.os }}-robolectric-${{ hashFiles('android/build.gradle') }}
+          restore-keys: |
+            ${{ runner.os }}-robolectric-
+
+      - name: Build the library (${{ matrix.case }})
+        env:
+          CASE: ${{ matrix.case }}
+        run: bash scripts/run-android-compat.sh "$CASE"
+
+      # The runner already compares android/schemas before and after the build;
+      # git also catches files that existed before it started.
+      - name: Assert android/schemas is untouched
+        run: |
+          git status --porcelain -- android/schemas
+          test -z "$(git status --porcelain -- android/schemas)"
+
+      - name: Upload logs and test reports
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: android-compat-${{ matrix.case }}
+          path: |
+            ci/android-compat/build/${{ matrix.case }}/gradle.log
+            ci/android-compat/build/${{ matrix.case }}/lib/test-results/
+            ci/android-compat/build/${{ matrix.case }}/lib/reports/tests/
+          if-no-files-found: warn
+          retention-days: 14
 
   build-library:
     runs-on: ubuntu-latest
@@ -67,11 +293,38 @@ jobs:
       - name: Build package
         run: yarn prepare
 
+      # Packed once; every `expo tarball (sdk-N)` job installs exactly this file,
+      # and the artifact lets you download what CI tested.
+      - name: Pack tarball
+        run: |
+          mkdir -p "$RUNNER_TEMP/tarball"
+          npm pack --ignore-scripts --loglevel=warn --pack-destination "$RUNNER_TEMP/tarball"
+
+      - name: Verify tarball contents
+        run: |
+          tarballs=("$RUNNER_TEMP"/tarball/*.tgz)
+          bash ./scripts/verify-expo-tarball.sh contents "${tarballs[0]}"
+
+      - name: Upload tarball
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: npm-tarball
+          path: ${{ runner.temp }}/tarball/*.tgz
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
   build-android:
     runs-on: ubuntu-latest
 
     env:
       TURBO_CACHE_DIR: .turbo/android
+      # Only the bare example has a build:android script. An unfiltered
+      # `turbo run build:android` also lists example-expo#build:android and
+      # website#build:android (command <NONEXISTENT>, always MISS), so both
+      # turbo calls below are filtered and read this task by its taskId
+      # through scripts/turbo-task-status.mjs, which fails on a missing task.
+      EXAMPLE_PACKAGE: react-native-background-location-example
 
     steps:
       - name: Checkout
@@ -80,20 +333,27 @@ jobs:
       - name: Setup
         uses: ./.github/actions/setup
 
+      # Same key scheme as build-ios: the commit suffix saves every run, the
+      # prefixes restore the newest earlier one.
       - name: Cache turborepo for Android
         uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
           path: ${{ env.TURBO_CACHE_DIR }}
-          key: ${{ runner.os }}-turborepo-android-${{ hashFiles('yarn.lock') }}
+          key: ${{ runner.os }}-turborepo-android-${{ hashFiles('yarn.lock') }}-${{ github.sha }}
           restore-keys: |
+            ${{ runner.os }}-turborepo-android-${{ hashFiles('yarn.lock') }}-
             ${{ runner.os }}-turborepo-android-
 
       - name: Check turborepo cache for Android
         run: |
-          TURBO_CACHE_STATUS=$(node -p "($(yarn turbo run build:android --cache-dir="${{ env.TURBO_CACHE_DIR }}" --dry=json)).tasks.find(t => t.task === 'build:android').cache.status")
-
-          if [[ $TURBO_CACHE_STATUS == "HIT" ]]; then
-            echo "turbo_cache_hit=1" >> $GITHUB_ENV
+          set -euo pipefail
+          dry="$RUNNER_TEMP/turbo-android-dry.json"
+          yarn turbo run build:android --filter="$EXAMPLE_PACKAGE" --cache-dir="$TURBO_CACHE_DIR" --dry=json > "$dry"
+          result=$(node scripts/turbo-task-status.mjs status "$dry" "$EXAMPLE_PACKAGE#build:android")
+          read -r status hash <<< "$result"
+          echo "$EXAMPLE_PACKAGE#build:android before the toolchain setup: $status (hash $hash)"
+          if [[ $status == HIT ]]; then
+            echo "turbo_cache_hit=1" >> "$GITHUB_ENV"
           fi
 
       - name: Install JDK
@@ -119,20 +379,53 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-gradle-
 
+      # Reports what turbo actually did (output `replayed`) from the run
+      # summary, and diffs its hash inputs against the cache check: nothing
+      # between the two may change a hashed input, so a warning names the
+      # input that makes the check unreliable.
       - name: Build example for Android
+        id: build-example-android
         env:
           JAVA_OPTS: "-XX:MaxHeapSize=6g"
         run: |
-          yarn turbo run build:android --cache-dir="${{ env.TURBO_CACHE_DIR }}"
+          set -euo pipefail
+          task="$EXAMPLE_PACKAGE#build:android"
+          rm -rf .turbo/runs
+          yarn turbo run build:android --filter="$EXAMPLE_PACKAGE" --cache-dir="$TURBO_CACHE_DIR" --summarize
+          result=$(node scripts/turbo-task-status.mjs status .turbo/runs "$task")
+          read -r status hash <<< "$result"
+          if [[ $status == HIT ]]; then replayed=true; else replayed=false; fi
+          echo "$task: $status (hash $hash), replayed from cache: $replayed"
+          echo "replayed=$replayed" >> "$GITHUB_OUTPUT"
+          node scripts/turbo-task-status.mjs diff "$RUNNER_TEMP/turbo-android-dry.json" .turbo/runs "$task"
 
   build-ios:
     runs-on: macos-latest
 
     env:
-      XCODE_VERSION: 16.4
+      # Deliberately NOT an exact version pin.
+      #
+      # `macos-latest` was remapped from macOS 15 to macOS 26 (rollout
+      # 2026-06-15 -> 2026-07-15). The macOS 26 image ships only Xcode 26.x, so
+      # the previous `16.4` pin became unresolvable and every cache-miss run
+      # failed with "Could not find Xcode version that satisfied version spec".
+      # That pin was also a no-op: 16.4 was already the macOS 15 image default.
+      #
+      # `latest-stable` resolves against whatever the current image provides and
+      # excludes betas, so runner-image rotation cannot break this job again.
+      # To see what a given image actually ships, check its manifest:
+      # https://github.com/actions/runner-images/blob/main/images/macos/macos-26-arm64-Readme.md
+      XCODE_VERSION: 'latest-stable'
       TURBO_CACHE_DIR: .turbo/ios
       RCT_USE_RN_DEP: 1
       RCT_USE_PREBUILT_RNCORE: 1
+      # Only the bare example has a build:ios script. An unfiltered
+      # `turbo run build:ios` also lists example-expo#build:ios and
+      # website#build:ios (command <NONEXISTENT>, always MISS), so both turbo
+      # calls below are filtered and read this task by its taskId through
+      # scripts/turbo-task-status.mjs, which fails on a missing task, a task
+      # without a script or an unexpected cache status (never a silent MISS).
+      EXAMPLE_PACKAGE: react-native-background-location-example
 
     steps:
       - name: Checkout
@@ -141,20 +434,44 @@ jobs:
       - name: Setup
         uses: ./.github/actions/setup
 
+      # Pure Swift motion logic compiled with swiftc for macOS (seconds). It
+      # sits before the turbo check so it also runs when the example build is
+      # replayed from cache.
+      - name: Run iOS motion unit tests
+        run: yarn test:ios
+
+      # actions/cache does not save after an exact primary-key hit, so a key
+      # that only changes with yarn.lock would freeze .turbo/ios at its first
+      # save and new task hashes would never be stored. The commit suffix
+      # saves every run (the entries are only turbo logs and metadata,
+      # outputs: []); the prefixes restore the newest earlier one.
       - name: Cache turborepo for iOS
         uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
           path: ${{ env.TURBO_CACHE_DIR }}
-          key: ${{ runner.os }}-turborepo-ios-${{ hashFiles('yarn.lock') }}
+          key: ${{ runner.os }}-turborepo-ios-${{ hashFiles('yarn.lock') }}-${{ github.sha }}
           restore-keys: |
+            ${{ runner.os }}-turborepo-ios-${{ hashFiles('yarn.lock') }}-
             ${{ runner.os }}-turborepo-ios-
 
+      # Runs before pod install, so the build:ios inputs in turbo.json exclude
+      # what pod install and Xcode generate or derive from other hashed inputs
+      # (Podfile.lock, Pods/, build/, .xcode.env.local, xcuserdata, the
+      # xcodeproj's own workspace); otherwise this hash never matches the one
+      # stored after a real build. A real input that pod install rewrites stays
+      # hashed and has to be committed in its post-install form. The build step
+      # diffs both hashes and names any culprit.
       - name: Check turborepo cache for iOS
+        id: turbo-ios-check
         run: |
-          TURBO_CACHE_STATUS=$(node -p "($(yarn turbo run build:ios --cache-dir="${{ env.TURBO_CACHE_DIR }}" --dry=json)).tasks.find(t => t.task === 'build:ios').cache.status")
-
-          if [[ $TURBO_CACHE_STATUS == "HIT" ]]; then
-            echo "turbo_cache_hit=1" >> $GITHUB_ENV
+          set -euo pipefail
+          dry="$RUNNER_TEMP/turbo-ios-dry.json"
+          yarn turbo run build:ios --filter="$EXAMPLE_PACKAGE" --cache-dir="$TURBO_CACHE_DIR" --dry=json > "$dry"
+          result=$(node scripts/turbo-task-status.mjs status "$dry" "$EXAMPLE_PACKAGE#build:ios")
+          read -r status hash <<< "$result"
+          echo "$EXAMPLE_PACKAGE#build:ios before pod install: $status (hash $hash)"
+          if [[ $status == HIT ]]; then
+            echo "turbo_cache_hit=1" >> "$GITHUB_ENV"
           fi
 
       - name: Use appropriate Xcode version
@@ -162,6 +479,16 @@ jobs:
         uses: maxim-lobanov/setup-xcode@60606e260d2fc5762a71e64e74b2174e8ea3c8bd # v1.6.0
         with:
           xcode-version: ${{ env.XCODE_VERSION }}
+
+      # Records the toolchain actually in use. If Xcode selection ever breaks
+      # again, the log shows what WAS available instead of only what wasn't.
+      - name: Report selected Xcode toolchain
+        if: env.turbo_cache_hit != 1
+        run: |
+          echo "DEVELOPER_DIR=${DEVELOPER_DIR:-<unset>}"
+          xcodebuild -version
+          echo "Xcode versions available on this runner:"
+          ls -1 /Applications | grep -i '^Xcode' || echo "  (none found)"
 
       - name: Install cocoapods
         if: env.turbo_cache_hit != 1 && steps.cocoapods-cache.outputs.cache-hit != 'true'
@@ -171,6 +498,290 @@ jobs:
           bundle exec pod repo update --verbose
           bundle exec pod install --project-directory=ios
 
+      # The bare example is built without the Podfile motion flag, like every
+      # app that does not opt in: no CoreMotion framework, no Swift condition.
+      - name: Assert motion activity is compiled out
+        if: env.turbo_cache_hit != 1 && steps.cocoapods-cache.outputs.cache-hit != 'true'
+        run: bash scripts/assert-ios-motion-compile.sh off example/ios
+
+      # Reports what turbo actually did (output `replayed`) from the run
+      # summary, and diffs its hash inputs against the cache check. A warning
+      # means pod install (or a setup step) changed a hashed input, so the
+      # check can never skip Xcode setup and pod install; it lists every
+      # changed input file, env entry (name and hash only), global input and
+      # upstream hash, so this log alone names the culprit.
       - name: Build example for iOS
+        id: build-example-ios
         run: |
-          yarn turbo run build:ios --cache-dir="${{ env.TURBO_CACHE_DIR }}"
+          set -euo pipefail
+          task="$EXAMPLE_PACKAGE#build:ios"
+          rm -rf .turbo/runs
+          yarn turbo run build:ios --filter="$EXAMPLE_PACKAGE" --cache-dir="$TURBO_CACHE_DIR" --summarize
+          result=$(node scripts/turbo-task-status.mjs status .turbo/runs "$task")
+          read -r status hash <<< "$result"
+          if [[ $status == HIT ]]; then replayed=true; else replayed=false; fi
+          echo "$task: $status (hash $hash), replayed from cache: $replayed"
+          echo "replayed=$replayed" >> "$GITHUB_OUTPUT"
+          node scripts/turbo-task-status.mjs diff "$RUNNER_TEMP/turbo-ios-dry.json" .turbo/runs "$task"
+
+      # Runs after every real xcodebuild. Keyed on what the build step did,
+      # not on the earlier cache check: only a confirmed replay (no xcodebuild,
+      # so no binary) skips it.
+      - name: Assert the library binary references no CoreMotion class
+        if: steps.build-example-ios.outputs.replayed != 'true'
+        run: bash scripts/assert-ios-motion-compile.sh off example/ios --binary
+
+  # ---------------------------------------------------------------------------
+  # Expo config plugin
+  #
+  #   expo prebuild (android|ios)  quick gate: example-expo workspace, config
+  #                                plugin only, no native toolchain (~2-3 min)
+  #   expo android build           ./gradlew :app:assembleDebug on the prebuilt
+  #                                example-expo (one ABI) + merged-manifest check
+  #   expo ios build               pod install + xcodebuild for the iOS Simulator,
+  #                                with motion activity compiled in (the
+  #                                example-expo plugin prop)
+  #   expo tarball (sdk-N)         the packed npm tarball installed with plain
+  #                                npm into a fresh Expo SDK N app, then prebuild
+  #                                + value-level assertions
+  #
+  # Reproduce locally: "Working on the Expo config plugin" in CONTRIBUTING.md.
+  # ---------------------------------------------------------------------------
+  expo-prebuild:
+    name: expo prebuild (${{ matrix.platform }})
+    needs: build-library
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [android, ios]
+    # `expo prebuild --no-install` renders the templates and runs the config
+    # plugins; it needs neither CocoaPods nor Xcode, so the iOS leg stays on
+    # Linux and macOS minutes are spent only on `expo ios build`.
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      EXPO_NO_TELEMETRY: '1'
+      EXPO_NO_GIT_STATUS: '1'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Setup
+        uses: ./.github/actions/setup
+
+      - name: Build the plugin
+        run: yarn build:plugin
+
+      - name: Link library into example-expo
+        working-directory: example-expo
+        run: yarn link:library
+
+      - name: Run expo prebuild
+        working-directory: example-expo
+        run: yarn expo prebuild --platform ${{ matrix.platform }} --clean --no-install
+
+      - name: Assert prebuild output
+        run: bash ./scripts/assert-expo-prebuild-output.sh ${{ matrix.platform }}
+
+  expo-android-build:
+    name: expo android build
+    needs: [build-library, expo-prebuild]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      EXPO_NO_TELEMETRY: '1'
+      EXPO_NO_GIT_STATUS: '1'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Setup
+        uses: ./.github/actions/setup
+
+      - name: Install JDK
+        uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        with:
+          distribution: 'zulu'
+          java-version: '17'
+
+      - name: Build the library
+        run: yarn prepare
+
+      - name: Link library into example-expo
+        working-directory: example-expo
+        run: yarn link:library
+
+      - name: Run expo prebuild
+        working-directory: example-expo
+        run: yarn expo prebuild --platform android --clean --no-install
+
+      - name: Assert prebuild output
+        run: bash ./scripts/assert-expo-prebuild-output.sh android
+
+      - name: Finalize Android SDK
+        run: |
+          /bin/bash -c "yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager --licenses > /dev/null"
+
+      # After prebuild on purpose: the wrapper/AGP versions that key the cache
+      # only exist once example-expo/android has been generated.
+      - name: Cache Gradle
+        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          path: |
+            ~/.gradle/wrapper
+            ~/.gradle/caches
+          key: ${{ runner.os }}-expo-gradle-${{ hashFiles('example-expo/android/gradle/wrapper/gradle-wrapper.properties', 'example-expo/android/build.gradle', 'example-expo/android/gradle.properties') }}-${{ hashFiles('example-expo/package.json') }}
+          # The second prefix warms a cold key from the bare build-android cache
+          # (same Gradle 8.14.3, same React Native and AGP artifacts).
+          restore-keys: |
+            ${{ runner.os }}-expo-gradle-
+            ${{ runner.os }}-gradle-
+
+      # One ABI is enough to compile the library's Kotlin and CMake targets
+      # inside an Expo app (same choice as the bare build-android job).
+      - name: Build example-expo for Android
+        working-directory: example-expo/android
+        run: |
+          ./gradlew :app:assembleDebug \
+            --no-daemon --console=plain --stacktrace \
+            -PreactNativeArchitectures=arm64-v8a \
+            "-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g"
+
+      # The library manifest is merged by Gradle, never at prebuild time, so the
+      # service/receivers can only be asserted on the merged manifest.
+      - name: Assert merged manifest
+        run: bash ./scripts/assert-expo-prebuild-output.sh android-merged
+
+  expo-ios-build:
+    name: expo ios build
+    needs: [build-library, expo-prebuild]
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      # Same rationale as XCODE_VERSION in build-ios: resolve against whatever
+      # the current image ships, betas excluded, so image rotation cannot make
+      # this job unresolvable.
+      XCODE_VERSION: 'latest-stable'
+      EXPO_NO_TELEMETRY: '1'
+      EXPO_NO_GIT_STATUS: '1'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Setup
+        uses: ./.github/actions/setup
+
+      - name: Use appropriate Xcode version
+        uses: maxim-lobanov/setup-xcode@60606e260d2fc5762a71e64e74b2174e8ea3c8bd # v1.6.0
+        with:
+          xcode-version: ${{ env.XCODE_VERSION }}
+
+      - name: Report selected Xcode toolchain
+        run: |
+          echo "DEVELOPER_DIR=${DEVELOPER_DIR:-<unset>}"
+          xcodebuild -version
+          pod --version
+
+      - name: Build the library
+        run: yarn prepare
+
+      - name: Link library into example-expo
+        working-directory: example-expo
+        run: yarn link:library
+
+      - name: Run expo prebuild
+        working-directory: example-expo
+        run: yarn expo prebuild --platform ios --clean --no-install
+
+      - name: Assert prebuild output
+        run: bash ./scripts/assert-expo-prebuild-output.sh ios
+
+      - name: Cache CocoaPods downloads
+        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          path: ~/Library/Caches/CocoaPods
+          key: ${{ runner.os }}-expo-pods-${{ hashFiles('yarn.lock', 'example-expo/package.json', 'example-expo/ios/Podfile.properties.json') }}
+          restore-keys: |
+            ${{ runner.os }}-expo-pods-
+
+      # The generated Podfile enables the precompiled React Native core and
+      # dependencies by default; CocoaPods downloads them from Maven Central,
+      # hence the retries.
+      - name: Install pods
+        working-directory: example-expo/ios
+        run: |
+          for attempt in 1 2 3; do
+            if pod install; then
+              exit 0
+            fi
+            echo "pod install failed (attempt $attempt of 3)" >&2
+            sleep 20
+          done
+          exit 1
+
+      # example-expo sets the motionActivity plugin prop, so the Podfile line
+      # the plugin adds must compile the CoreMotion code into the pod.
+      - name: Assert motion activity is compiled in
+        run: bash scripts/assert-ios-motion-compile.sh on example-expo/ios
+
+      # Expo derives the project name from app.config.ts (example-expo becomes
+      # exampleexpo), so discover the workspace instead of hard-coding it.
+      - name: Build example-expo for the iOS Simulator
+        working-directory: example-expo/ios
+        run: |
+          workspace="$(find . -maxdepth 1 -name '*.xcworkspace' | head -n 1)"
+          scheme="$(basename "$workspace" .xcworkspace)"
+          echo "workspace=$workspace scheme=$scheme"
+          xcodebuild \
+            -workspace "$workspace" \
+            -scheme "$scheme" \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            ARCHS=arm64 \
+            ONLY_ACTIVE_ARCH=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            SWIFT_ENABLE_EXPLICIT_MODULES=NO \
+            build
+
+      - name: Assert the library binary references CoreMotion
+        run: bash scripts/assert-ios-motion-compile.sh on example-expo/ios --binary
+
+  expo-tarball-compat:
+    name: expo tarball (sdk-${{ matrix.sdk }})
+    needs: build-library
+    strategy:
+      fail-fast: false
+      matrix:
+        # 54 is the oldest supported SDK; 55-58 are the releases after it.
+        # Add the next SDK here when it ships (the template tag sdk-N exists
+        # before `expo@latest` moves).
+        sdk: ['54', '55', '56', '57', '58']
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      SDK: ${{ matrix.sdk }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      # No yarn install: the job consumes the packed artifact like a user would.
+      - name: Setup Node.js
+        uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f # v6.3.0
+        with:
+          node-version-file: .nvmrc
+
+      - name: Download tarball
+        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        with:
+          name: npm-tarball
+          path: ${{ runner.temp }}/tarball
+
+      - name: Verify the tarball as an Expo SDK consumer
+        run: |
+          tarballs=("$RUNNER_TEMP"/tarball/*.tgz)
+          bash ./scripts/verify-expo-tarball.sh consumer --sdk "$SDK" --tarball "${tarballs[0]}"

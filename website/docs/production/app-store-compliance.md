@@ -209,7 +209,7 @@ Starting Spring 2024, Apple requires privacy manifests for all SDKs and apps tha
 
 ### Library-Level Manifest
 
-The library includes `PrivacyInfo.xcprivacy` with these declarations:
+The library includes `PrivacyInfo.xcprivacy` with these declarations. Besides the collected data types, it declares its use of the `UserDefaults` required-reason API with reason `CA92.1` (information that is only accessible to the app itself):
 
 ```xml
 <key>NSPrivacyCollectedDataTypes</key>
@@ -239,7 +239,20 @@ The library includes `PrivacyInfo.xcprivacy` with these declarations:
         </array>
     </dict>
 </array>
+<key>NSPrivacyAccessedAPITypes</key>
+<array>
+    <dict>
+        <key>NSPrivacyAccessedAPIType</key>
+        <string>NSPrivacyAccessedAPICategoryUserDefaults</string>
+        <key>NSPrivacyAccessedAPITypeReasons</key>
+        <array>
+            <string>CA92.1</string>
+        </array>
+    </dict>
+</array>
 ```
+
+React Native's CocoaPods privacy aggregation merges the required-reason entries of every pod, including this `UserDefaults` declaration, into your app-level manifest during `pod install`. It is on by default in every React Native release the library supports (0.77 and later; `privacy_file_aggregation_enabled` in the `use_react_native!` call of your `Podfile`) and in the Expo SDK 54 template (unless `apple.privacyManifestAggregationEnabled` is `"false"`). If you turned the aggregation off, declare `NSPrivacyAccessedAPICategoryUserDefaults` with reason `CA92.1` in your app-level manifest yourself.
 
 ### App-Level Manifest
 
@@ -261,6 +274,30 @@ Your app must also have its own `PrivacyInfo.xcprivacy`. If your app links locat
     </array>
 </dict>
 ```
+
+## Motion Activity (Optional)
+
+Motion activity is opt-in and off by default. This section applies only if your app enables it on iOS (see [iOS Setup](../guides/motion-activity.md#ios-setup)).
+
+### NSMotionUsageDescription
+
+`NSMotionUsageDescription` is required only when the library's CoreMotion code is compiled in, that is when your Podfile sets `$BackgroundLocationMotionActivity = true` or your Expo config sets the plugin prop `motionActivity`. Default builds reference no CoreMotion API, so they need no `NSMotionUsageDescription` because of this library.
+
+Shown when `requestMotionPermission()` asks for the Motion & Fitness permission. Explain the benefit to the user, following [Writing Effective Descriptions](#writing-effective-descriptions):
+
+```xml
+<key>NSMotionUsageDescription</key>
+<string>We use motion activity to detect when you stop moving, so trip tracking uses less battery while you are stationary.</string>
+```
+
+With Expo, the plugin takes the value from `motionActivity.usageDescription`, then from a value already in `Info.plist` or `ios.infoPlist`, and otherwise uses the default `Allow $(PRODUCT_NAME) to use motion activity to detect when you are stationary or driving.` Set `usageDescription` to describe your own app's benefit.
+
+If the key is missing or blank, the app does not crash: the library emits a `MOTION_ACTIVITY_UNAVAILABLE` warning and tracking continues at full accuracy.
+
+### Privacy Declarations for Motion Data
+
+- The library's `PrivacyInfo.xcprivacy` is unchanged by motion activity, and the library never transmits motion data.
+- If your app uploads or shares motion-derived data (for example detected activities or stationary periods), declare it yourself in your App Store privacy details and in your app-level privacy manifest, for example as Fitness data.
 
 ## Background Location Justification Text
 
@@ -400,6 +437,7 @@ const tripId = await startTracking({
 - [ ] App correctly handles denied permission (no crash, graceful fallback)
 - [ ] `requestPermissions()` from the hook triggers the system escalation prompt from "When In Use" to "Always"
 - [ ] Geofence registration works correctly after permissions are granted via `requestPermissions()`
+- [ ] If motion activity is compiled in: `NSMotionUsageDescription` is present and descriptive
 
 ### Background Behavior
 
@@ -416,6 +454,7 @@ const tripId = await startTracking({
 - [ ] Privacy Nutrition Labels are configured in App Store Connect
 - [ ] Privacy policy is updated and linked in App Store Connect
 - [ ] Privacy policy is accessible from within the app
+- [ ] If motion-derived data is uploaded or shared: it is declared in the privacy details and the app-level manifest (for example as Fitness data)
 
 ### Data Handling
 
@@ -437,4 +476,5 @@ const tripId = await startTracking({
 - [iOS Background Behavior](./ios-background-behavior.md) -- How iOS handles background location
 - [Google Play Compliance](./google-play-compliance.md) -- Android equivalent requirements
 - [Platform Comparison](./platform-comparison.md) -- Android vs iOS differences
+- [Motion Activity](../guides/motion-activity.md) -- Opt-in motion activity setup, including the iOS compile-time flag
 - [Apple App Store Review Guidelines](https://developer.apple.com/app-store/review/guidelines/) -- Official Apple documentation
